@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CDC Student Ranking &amp; Coding Analytics Portal — Batch 2028</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%236b2737'/%3E%3Ctext x='50%25' y='55%25' dominant-baseline='middle' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='800' font-size='22'%3ECDC%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand" id="brandHome" role="button" tabindex="0">
+        <div class="brand-badge">CDC</div>
+        <div class="brand-text">
+          <h1>CDC Student Portal</h1>
+          <p>Batch 2028 · Real-Time Scorecard, Coding Profiles &amp; Comparison</p>
+        </div>
+      </div>
+
+      <div class="global-search-wrap">
+        <div class="search-input-box">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"></circle>
+            <path d="m21 21-4.3-4.3"></path>
+          </svg>
+          <input
+            type="search"
+            id="globalSearchInput"
+            placeholder="Search any student by Roll No. or Name..."
+            autocomplete="off"
+            aria-label="Search student by Roll No. or Name"
+          >
+        </div>
+        <div id="globalSearchDropdown" class="autocomplete-dropdown hidden"></div>
+      </div>
+
+      <nav class="nav-tabs" aria-label="Main navigation">
+        <button class="nav-tab active" data-tab="leaderboard">Leaderboard</button>
+        <button class="nav-tab" data-tab="profile">Student Profile</button>
+        <button class="nav-tab" data-tab="compare">
+          Compare <span id="navCompareCount" class="nav-count">0/4</span>
+        </button>
+        <button class="nav-tab" data-tab="analytics">Batch Analytics</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- TAB 1: LEADERBOARD -->
+    <section id="tab-leaderboard" class="tab-panel active">
+      <div id="kpiGrid" class="kpi-grid"></div>
+
+      <div class="card toolbar-card">
+        <div class="toolbar-grid">
+          <div class="field-group grow">
+            <label for="tableSearch">Filter by Roll No. or Name</label>
+            <input type="search" id="tableSearch" placeholder="e.g. 2401920130209 or Vaibhav..." autocomplete="off">
+          </div>
+          <div class="field-group">
+            <label for="branchFilter">Branch</label>
+            <select id="branchFilter">
+              <option value="ALL">All Branches</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label for="statusFilter">Current Status</label>
+            <select id="statusFilter">
+              <option value="ALL">All Statuses</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label for="sortBy">Sort By</label>
+            <select id="sortBy">
+              <option value="codingRank">Coding Rank</option>
+              <option value="assessmentsAvg">Assessments AVG</option>
+              <option value="cpScore">CP Score</option>
+              <option value="commScore">Comm. Score</option>
+              <option value="oddAttendance">Odd Sem Att.</option>
+              <option value="name">Name</option>
+              <option value="rollNo">Roll No.</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label for="sortOrder">Order</label>
+            <select id="sortOrder">
+              <option value="asc">Ascending</option>
+              <option value="desc">Descending</option>
+            </select>
+          </div>
+          <div class="field-group checkbox-group">
+            <label class="checkbox-label">
+              <input type="checkbox" id="rankedOnlyToggle">
+              <span>Ranked Only</span>
+            </label>
+          </div>
+          <div class="field-group btn-align">
+            <button id="resetFiltersBtn" class="btn btn-secondary" type="button">Reset</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card table-card">
+        <div class="table-meta-bar">
+          <span id="tableCountInfo">Loading students...</span>
+          <span class="hint-text">Click any student row to view full CDC scorecard &amp; live coding profiles</span>
+        </div>
+        <div class="table-wrap desktop-only-table">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th class="col-center">Rank</th>
+                <th>Roll No.</th>
+                <th>Name</th>
+                <th class="col-center">Branch</th>
+                <th class="col-center">Profiles</th>
+                <th class="col-right">Assessments AVG</th>
+                <th class="col-right">CP Score</th>
+                <th class="col-right">Comm. Score</th>
+                <th class="col-right">Odd Sem Att.</th>
+                <th class="col-center">Status</th>
+                <th class="col-center">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="leaderboardBody">
+              <tr><td colspan="11" class="empty-cell">Loading student rankings...</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div id="mobileLeaderboardList" class="mobile-student-cards"></div>
+        <div class="pagination-bar">
+          <button id="prevPageBtn" class="btn btn-secondary" type="button">Previous</button>
+          <span id="pageInfo" class="page-info">Page 1 of 1</span>
+          <button id="nextPageBtn" class="btn btn-secondary" type="button">Next</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: STUDENT PROFILE -->
+    <section id="tab-profile" class="tab-panel">
+      <div id="profileEmptyState" class="card empty-state">
+        <h2>Lookup Any Student Scorecard &amp; Coding Profiles</h2>
+        <p>Search by Roll No. or Name above, or select a student from the Leaderboard to inspect their live CDC scorecard and real-time LeetCode, Codeforces, and CodeChef analytics.</p>
+        <div class="quick-lookup-row">
+          <input type="text" id="directRollInput" placeholder="Enter Roll No. (e.g. 2401920130209)" autocomplete="off">
+          <button id="directRollBtn" class="btn btn-primary" type="button">Fetch Live from CDC</button>
+        </div>
+      </div>
+
+      <div id="profileContent" class="hidden"></div>
+    </section>
+
+    <!-- TAB 3: COMPARE (2 TO 4 STUDENTS) -->
+    <section id="tab-compare" class="tab-panel">
+      <div class="card compare-controls-card">
+        <div class="compare-header-row">
+          <div>
+            <h2>Side-by-Side Student Comparison</h2>
+            <p class="muted">Compare <strong>2 to 4 students</strong> side-by-side across CDC scorecard metrics, LeetCode, Codeforces, and CodeChef stats.</p>
+          </div>
+          <div class="compare-actions">
+            <button id="refreshCompareBtn" class="btn btn-primary" type="button" disabled>Refresh All Live</button>
+            <button id="clearCompareBtn" class="btn btn-secondary" type="button">Clear All</button>
+          </div>
+        </div>
+
+        <div class="compare-picker-row">
+          <div class="compare-search-wrap">
+            <input
+              type="search"
+              id="compareSearchInput"
+              placeholder="Add student by Roll No. or Name (max 4)..."
+              autocomplete="off"
+            >
+            <div id="compareSearchDropdown" class="autocomplete-dropdown hidden"></div>
+          </div>
+          <span id="compareSlotStatus" class="slot-badge">0 / 4 selected</span>
+        </div>
+
+        <div id="compareChips" class="compare-chips"></div>
+      </div>
+
+      <div id="compareResults"></div>
+    </section>
+
+    <!-- TAB 4: BATCH ANALYTICS -->
+    <section id="tab-analytics" class="tab-panel">
+      <div id="analyticsContent" class="analytics-stack">
+        <div class="card empty-state"><p>Loading batch analytics...</p></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Floating Compare Tray -->
+  <div id="floatingTray" class="floating-tray hidden">
+    <div class="tray-inner">
+      <div class="tray-info">
+        <strong>Compare Queue (<span id="trayCount">0</span>/4)</strong>
+        <div id="trayChips" class="tray-chips"></div>
+      </div>
+      <div class="tray-btns">
+        <button id="trayClearBtn" class="btn btn-secondary btn-sm" type="button">Clear</button>
+        <button id="trayGoBtn" class="btn btn-primary btn-sm" type="button">Compare Now</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
+

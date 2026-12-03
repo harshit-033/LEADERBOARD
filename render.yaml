@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: cdc-student-portal
+    runtime: docker
+    plan: standard
+    healthCheckPath: /api/health
+    envVars:
+      - key: CDC_DATA_DIR
+        value: /data
+      - key: CHROMIUM_PATH
+        value: /usr/bin/chromium
+      - key: LIVE_RATE_LIMIT_PER_MIN
+        value: "15"
+    disk:
+      name: cdc-data
+      mountPath: /data
+      sizeGB: 1
+

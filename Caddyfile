@@ -1,0 +1,6 @@
+# Replace cdc.yourdomain.com with your actual domain pointing to this server.
+cdc.yourdomain.com {
+    encode gzip zstd
+    reverse_proxy 127.0.0.1:8080
+}
+

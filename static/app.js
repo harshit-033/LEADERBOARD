@@ -1,0 +1,1254 @@
+const state = {
+  tab: "leaderboard",
+  page: 1,
+  limit: 50,
+  totalPages: 1,
+  q: "",
+  branch: "ALL",
+  status: "ALL",
+  rankedOnly: false,
+  sortBy: "codingRank",
+  sortOrder: "asc",
+  overview: null,
+  selectedRoll: null,
+  selectedStudent: null,
+  selectedCoding: null,
+  compareQueue: [], // [{ rollNo, name, branch, codingRank }] max 4
+  compareData: null,
+};
+
+function esc(val) {
+  if (val === null || val === undefined) return "";
+  return String(val)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function showToast(msg) {
+  const existing = document.querySelector(".toast");
+  if (existing) existing.remove();
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.textContent = msg;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 3200);
+}
+
+async function apiJson(url, options = {}) {
+  const resp = await fetch(url, options);
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data.detail || `Request failed (${resp.status})`);
+  }
+  return data;
+}
+
+function statusClass(status) {
+  const s = (status || "").toLowerCase();
+  if (s.includes("attendancepro")) return "status-pro";
+  if (s.includes("satisfactory")) return "status-ok";
+  if (s.includes("warning")) return "status-warn";
+  if (s.includes("hold") || s.includes("debarred")) return "status-bad";
+  return "status-neutral";
+}
+
+function validUrl(url) {
+  const s = (url || "").trim();
+  return s.startsWith("http://") || s.startsWith("https://") ? s : null;
+}
+
+function renderProfileBadges(s) {
+  const specs = [
+    { label: "LC", name: "LeetCode", url: validUrl(s.leetcodeUrl), cls: "lc" },
+    { label: "CF", name: "Codeforces", url: validUrl(s.codeforcesUrl), cls: "cf" },
+    { label: "CC", name: "CodeChef", url: validUrl(s.codechefUrl), cls: "cc" },
+  ];
+  return `<div class="profile-links-inline">${specs
+    .map((p) =>
+      p.url
+        ? `<a class="plat-link ${p.cls}" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" title="Open ${esc(p.name)} profile" onclick="event.stopPropagation()">${p.label} ↗</a>`
+        : `<span class="plat-link is-missing" title="${esc(p.name)} not submitted" onclick="event.stopPropagation()">${p.label} -</span>`
+    )
+    .join("")}</div>`;
+}
+
+function rankBadgeHtml(rankStr, rankNum) {
+  if (!rankNum) return `<span class="rank-pill unranked">-</span>`;
+  let cls = "rank-pill";
+  if (rankNum === 1) cls += " top-1";
+  else if (rankNum === 2) cls += " top-2";
+  else if (rankNum === 3) cls += " top-3";
+  return `<span class="${cls}">#${esc(rankStr)}</span>`;
+}
+
+function isInCompare(rollNo) {
+  return state.compareQueue.some((s) => s.rollNo === rollNo);
+}
+
+function switchTab(tabName) {
+  state.tab = tabName;
+  document.querySelectorAll(".nav-tab").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.tab === tabName);
+  });
+  document.querySelectorAll(".tab-panel").forEach((panel) => {
+    panel.classList.toggle("active", panel.id === `tab-${tabName}`);
+  });
+  updateFloatingTray();
+  if (tabName === "compare") {
+    renderCompareView();
+  } else if (tabName === "analytics" && state.overview) {
+    renderAnalytics();
+  }
+}
+
+function updateFloatingTray() {
+  const count = state.compareQueue.length;
+  document.getElementById("navCompareCount").textContent = `${count}/4`;
+  const tray = document.getElementById("floatingTray");
+  const slotBadge = document.getElementById("compareSlotStatus");
+  if (slotBadge) slotBadge.textContent = `${count} / 4 selected`;
+
+  const refreshCompareBtn = document.getElementById("refreshCompareBtn");
+  if (refreshCompareBtn) refreshCompareBtn.disabled = count < 2;
+
+  if (count === 0 || state.tab === "compare") {
+    tray.classList.add("hidden");
+  } else {
+    tray.classList.remove("hidden");
+  }
+
+  document.getElementById("trayCount").textContent = String(count);
+  document.getElementById("trayChips").innerHTML = state.compareQueue
+    .map(
+      (s) =>
+        `<span class="tray-chip">${esc(s.name)} <span class="mono">(${esc(s.rollNo)})</span><button type="button" data-remove-compare="${esc(s.rollNo)}" aria-label="Remove">&times;</button></span>`
+    )
+    .join("");
+  document.getElementById("trayGoBtn").disabled = count < 2;
+}
+
+function addToCompare(studentSummary) {
+  if (isInCompare(studentSummary.rollNo)) {
+    state.compareQueue = state.compareQueue.filter((s) => s.rollNo !== studentSummary.rollNo);
+    state.compareData = null;
+    updateFloatingTray();
+    renderLeaderboardRows(state.lastLeaderboardItems || []);
+    if (state.selectedStudent && state.selectedStudent.rollNo === studentSummary.rollNo) {
+      renderProfileView();
+    }
+    if (state.tab === "compare") renderCompareView();
+    return;
+  }
+  if (state.compareQueue.length >= 4) {
+    showToast("You can compare at most 4 students at a time.");
+    return;
+  }
+  state.compareQueue.push({
+    rollNo: studentSummary.rollNo,
+    name: studentSummary.name,
+    branch: studentSummary.branch,
+    codingRank: studentSummary.codingRank,
+  });
+  state.compareData = null;
+  updateFloatingTray();
+  renderLeaderboardRows(state.lastLeaderboardItems || []);
+  if (state.selectedStudent && state.selectedStudent.rollNo === studentSummary.rollNo) {
+    renderProfileView();
+  }
+  if (state.tab === "compare") {
+    renderCompareView();
+  }
+}
+
+function removeFromCompare(rollNo) {
+  state.compareQueue = state.compareQueue.filter((s) => s.rollNo !== rollNo);
+  state.compareData = null;
+  updateFloatingTray();
+  renderLeaderboardRows(state.lastLeaderboardItems || []);
+  if (state.selectedStudent && state.selectedStudent.rollNo === rollNo) {
+    renderProfileView();
+  }
+  if (state.tab === "compare") {
+    renderCompareView();
+  }
+}
+
+function clearCompare() {
+  state.compareQueue = [];
+  state.compareData = null;
+  updateFloatingTray();
+  renderLeaderboardRows(state.lastLeaderboardItems || []);
+  if (state.selectedStudent) renderProfileView();
+  if (state.tab === "compare") renderCompareView();
+}
+
+async function loadOverview() {
+  const data = await apiJson("/api/overview");
+  state.overview = data;
+
+  const branchSel = document.getElementById("branchFilter");
+  const statusSel = document.getElementById("statusFilter");
+  branchSel.innerHTML =
+    `<option value="ALL">All Branches (${data.branches.length})</option>` +
+    data.branches.map((b) => `<option value="${esc(b.branch)}">${esc(b.branch)} (${b.total})</option>`).join("");
+  statusSel.innerHTML =
+    `<option value="ALL">All Statuses</option>` +
+    data.statuses.map((s) => `<option value="${esc(s.status)}">${esc(s.status)} (${s.count})</option>`).join("");
+
+  document.getElementById("kpiGrid").innerHTML = `
+    <div class="kpi-card">
+      <div class="kpi-label">Total Students</div>
+      <div class="kpi-value">${data.totalStudents.toLocaleString()}</div>
+      <div class="kpi-sub">Batch 2028 across ${data.branches.length} branches</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Ranked in Coding</div>
+      <div class="kpi-value">${data.rankedStudents.toLocaleString()}</div>
+      <div class="kpi-sub">${data.unrankedStudents.toLocaleString()} unranked (-)</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Batch Assessments Avg</div>
+      <div class="kpi-value">${data.overallAvgAssessment ?? "-"}</div>
+      <div class="kpi-sub">Mean across CDC assessments</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Batch Avg CP Score</div>
+      <div class="kpi-value">${data.overallAvgCpScore != null ? `${data.overallAvgCpScore}%` : "-"}</div>
+      <div class="kpi-sub">Competitive programming mean</div>
+    </div>
+  `;
+}
+
+async function loadLeaderboard() {
+  const params = new URLSearchParams({
+    q: state.q,
+    branch: state.branch,
+    status: state.status,
+    ranked_only: String(state.rankedOnly),
+    sort_by: state.sortBy,
+    order: state.sortOrder,
+    page: String(state.page),
+    limit: String(state.limit),
+  });
+  const data = await apiJson(`/api/students?${params.toString()}`);
+  state.totalPages = data.totalPages;
+  state.lastLeaderboardItems = data.items;
+
+  const start = data.total === 0 ? 0 : (data.page - 1) * data.limit + 1;
+  const end = Math.min(data.page * data.limit, data.total);
+  document.getElementById("tableCountInfo").textContent = `Showing ${start}-${end} of ${data.total} students`;
+  document.getElementById("pageInfo").textContent = `Page ${data.page} of ${data.totalPages}`;
+  document.getElementById("prevPageBtn").disabled = data.page <= 1;
+  document.getElementById("nextPageBtn").disabled = data.page >= data.totalPages;
+
+  renderLeaderboardRows(data.items);
+}
+
+function renderLeaderboardRows(items) {
+  const tbody = document.getElementById("leaderboardBody");
+  const mobileList = document.getElementById("mobileLeaderboardList");
+  if (!items || items.length === 0) {
+    const queryTrim = state.q.trim();
+    const liveHint =
+      /^\d{6,}$/.test(queryTrim)
+        ? ` <button class="btn btn-primary btn-sm" type="button" onclick="openStudent('${esc(queryTrim)}', true)">Fetch ${esc(queryTrim)} Live from CDC</button>`
+        : "";
+    tbody.innerHTML = `<tr><td colspan="11" class="empty-cell">No matching students found in local cache.${liveHint}</td></tr>`;
+    if (mobileList) {
+      mobileList.innerHTML = `<div class="empty-cell">No matching students found in local cache.${liveHint}</div>`;
+    }
+    return;
+  }
+
+  tbody.innerHTML = items
+    .map((s) => {
+      const added = isInCompare(s.rollNo);
+      return `
+        <tr data-roll="${esc(s.rollNo)}">
+          <td class="col-center">${rankBadgeHtml(s.codingRank, s.codingRankNum)}</td>
+          <td class="mono">${esc(s.rollNo)}</td>
+          <td><strong>${esc(s.name)}</strong></td>
+          <td class="col-center"><span class="branch-pill">${esc(s.branch)}</span></td>
+          <td class="col-center">${renderProfileBadges(s)}</td>
+          <td class="col-right num">${esc(s.assessmentsAvg)}</td>
+          <td class="col-right num">${esc(s.cpScore)}</td>
+          <td class="col-right num">${esc(s.commScore)}</td>
+          <td class="col-right num">${esc(s.oddAttendance)}</td>
+          <td class="col-center"><span class="status-pill ${statusClass(s.status)}">${esc(s.status)}</span></td>
+          <td class="col-center">
+            <div class="row-actions">
+              <button class="btn btn-secondary btn-sm" type="button" data-view-roll="${esc(s.rollNo)}">View</button>
+              <button class="btn ${added ? "btn-primary" : "btn-outline-brand"} btn-sm" type="button" data-compare-roll="${esc(s.rollNo)}">
+                ${added ? "Added ✓" : "+ Compare"}
+              </button>
+            </div>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  if (mobileList) {
+    mobileList.innerHTML = items
+      .map((s) => {
+        const added = isInCompare(s.rollNo);
+        return `
+          <div class="mobile-student-card" data-roll="${esc(s.rollNo)}">
+            <div class="mobile-card-top">
+              <div class="mobile-card-identity">
+                <div class="mobile-card-name">${esc(s.name)}</div>
+                <div class="mobile-card-sub">
+                  <span class="mono">${esc(s.rollNo)}</span>
+                  <span class="branch-pill">${esc(s.branch)}</span>
+                </div>
+              </div>
+              <div>${rankBadgeHtml(s.codingRank, s.codingRankNum)}</div>
+            </div>
+            <div class="mobile-card-metrics">
+              <div class="mobile-metric-box">
+                <div class="mobile-metric-lbl">Assess AVG</div>
+                <div class="mobile-metric-val">${esc(s.assessmentsAvg)}</div>
+              </div>
+              <div class="mobile-metric-box">
+                <div class="mobile-metric-lbl">CP Score</div>
+                <div class="mobile-metric-val">${esc(s.cpScore)}</div>
+              </div>
+              <div class="mobile-metric-box">
+                <div class="mobile-metric-lbl">Odd Att.</div>
+                <div class="mobile-metric-val">${esc(s.oddAttendance)}</div>
+              </div>
+            </div>
+            <div class="mobile-card-footer">
+              ${renderProfileBadges(s)}
+              <span class="status-pill ${statusClass(s.status)}">${esc(s.status)}</span>
+            </div>
+            <div class="mobile-card-footer">
+              <div class="row-actions" style="width:100%">
+                <button class="btn btn-secondary btn-sm" style="flex:1" type="button" data-view-roll="${esc(s.rollNo)}">View Scorecard</button>
+                <button class="btn ${added ? "btn-primary" : "btn-outline-brand"} btn-sm" style="flex:1" type="button" data-compare-roll="${esc(s.rollNo)}">
+                  ${added ? "Added ✓" : "+ Compare"}
+                </button>
+              </div>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+  }
+}
+
+async function openStudent(rollNo, live = false) {
+  const cleanRoll = String(rollNo || "").trim();
+  if (!cleanRoll) return;
+  switchTab("profile");
+  state.selectedRoll = cleanRoll;
+  document.getElementById("profileEmptyState").classList.add("hidden");
+  const container = document.getElementById("profileContent");
+  container.classList.remove("hidden");
+  container.innerHTML = `<div class="card empty-state"><p>${live ? "Fetching live data from CDC page..." : "Loading student scorecard..."}</p></div>`;
+
+  try {
+    const stuResp = await apiJson(`/api/student/${encodeURIComponent(cleanRoll)}?live=${live ? "true" : "false"}`);
+    state.selectedStudent = stuResp.student;
+    state.selectedCoding = null;
+    renderProfileView();
+    if (live) {
+      showToast(`Live CDC data refreshed for ${stuResp.student.name}`);
+      loadLeaderboard();
+    }
+    loadStudentCoding(cleanRoll, false);
+  } catch (err) {
+    container.innerHTML = `
+      <div class="card empty-state">
+        <h2>Could not load Roll No. ${esc(cleanRoll)}</h2>
+        <p>${esc(err.message)}</p>
+        <button class="btn btn-secondary" type="button" onclick="switchTab('leaderboard')">Back to Leaderboard</button>
+      </div>
+    `;
+  }
+}
+
+async function loadStudentCoding(rollNo, refresh = false) {
+  const codingSlot = document.getElementById("codingProfilesSlot");
+  if (codingSlot) {
+    codingSlot.innerHTML = `<div class="card empty-state"><p>${refresh ? "Refreshing live LeetCode, Codeforces & CodeChef data..." : "Fetching real-time LeetCode, Codeforces & CodeChef profiles..."}</p></div>`;
+  }
+  try {
+    const data = await apiJson(`/api/student/${encodeURIComponent(rollNo)}/coding?refresh=${refresh ? "true" : "false"}`);
+    if (state.selectedRoll === rollNo) {
+      state.selectedCoding = data.coding;
+      renderCodingProfilesSection();
+      if (refresh) showToast("Coding profiles refreshed live.");
+    }
+  } catch (err) {
+    if (codingSlot) {
+      codingSlot.innerHTML = `<div class="card empty-state"><p>Error loading coding profiles: ${esc(err.message)}</p></div>`;
+    }
+  }
+}
+
+function renderProfileView() {
+  const s = state.selectedStudent;
+  if (!s) return;
+  const container = document.getElementById("profileContent");
+  const inCmp = isInCompare(s.rollNo);
+  const maxScore = Math.max(500, ...s.assessments.map((a) => a.score || 0));
+
+  const assessmentBarsHtml = s.assessments
+    .map((a) => {
+      const pct = a.score !== null ? Math.max(8, Math.round((a.score / maxScore) * 100)) : 0;
+      const isAbsent = a.score === null;
+      return `
+        <div class="a-bar-col">
+          <div class="a-bar-track">
+            <div class="a-bar-fill ${isAbsent ? "is-absent" : ""}" style="height:${pct}%"></div>
+          </div>
+          <div class="a-bar-score">${esc(a.raw)}</div>
+          <div class="a-bar-label">${esc(a.label)}</div>
+        </div>
+      `;
+    })
+    .join("");
+
+  const rankSummary = s.codingRankNum
+    ? `#${s.codingRank} / ${s.rankedTotal}`
+    : "Unranked (-)";
+  const branchRankSummary = s.branchRank
+    ? `#${s.branchRank} / ${s.branchRankedTotal} in ${s.branch}`
+    : `Unranked in ${s.branch}`;
+  const pctSummary = s.percentile !== null ? `Top ${(100 - s.percentile + 0.1).toFixed(1)}%` : "-";
+
+  container.innerHTML = `
+    <div class="card profile-hero">
+      <div class="hero-left">
+        <div class="hero-title-row">
+          <h2>${esc(s.name)}</h2>
+          <span class="branch-pill">${esc(s.branch)}</span>
+          <span class="status-pill ${statusClass(s.status)}">${esc(s.status)}</span>
+        </div>
+        <div class="hero-meta">
+          <span>Roll No: <strong class="mono">${esc(s.rollNo)}</strong></span>
+          <span>Email: <strong>${esc(s.email)}</strong></span>
+          ${s.seating && s.seating.slot ? `<span>Test Slot: ${esc(s.seating.slot)}</span>` : ""}
+        </div>
+        <div class="hero-badges">
+          <div class="metric-chip">Coding Rank: <strong>${esc(rankSummary)}</strong></div>
+          <div class="metric-chip">Branch Rank: <strong>${esc(branchRankSummary)}</strong></div>
+          <div class="metric-chip">Batch Percentile: <strong>${s.percentile !== null ? `${s.percentile}%` : "-"}</strong> (${esc(pctSummary)})</div>
+        </div>
+        <div class="submitted-links-bar">
+          ${[
+            { name: "LeetCode", url: validUrl(s.leetcodeUrl) },
+            { name: "Codeforces", url: validUrl(s.codeforcesUrl) },
+            { name: "CodeChef", url: validUrl(s.codechefUrl) },
+          ]
+            .map((p) =>
+              p.url
+                ? `<a class="submitted-link-pill" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.name)} Profile ↗</a>`
+                : `<span class="submitted-link-pill muted">${esc(p.name)}: Not Submitted</span>`
+            )
+            .join("")}
+        </div>
+      </div>
+      <div class="hero-actions">
+        <button class="btn btn-primary" type="button" id="refreshLiveCdcBtn">Refresh Live from CDC</button>
+        <button class="btn btn-secondary" type="button" id="refreshCodingBtn">Refresh Coding Profiles</button>
+        <button class="btn ${inCmp ? "btn-primary" : "btn-outline-brand"}" type="button" id="profileCompareBtn">
+          ${inCmp ? "In Compare ✓" : "+ Add to Compare"}
+        </button>
+      </div>
+      <div class="sync-note">CDC synced at: <span class="mono">${esc(s.fetchedAt || "-")}</span></div>
+    </div>
+
+    <div class="two-col-grid">
+      <div class="card section-card">
+        <div class="section-title">
+          <span>Personal &amp; Training Information</span>
+        </div>
+        <div class="kv-list">
+          <div class="kv-item"><div class="kv-label">Name</div><div class="kv-val">${esc(s.name)}</div></div>
+          <div class="kv-item"><div class="kv-label">Roll No.</div><div class="kv-val mono">${esc(s.rollNo)}</div></div>
+          <div class="kv-item"><div class="kv-label">Branch</div><div class="kv-val">${esc(s.branch)}</div></div>
+          <div class="kv-item"><div class="kv-label">Email Address</div><div class="kv-val">${esc(s.email)}</div></div>
+          <div class="kv-item"><div class="kv-label">Training Cycle - 1</div><div class="kv-val">${esc(s.cycle1)}</div></div>
+          <div class="kv-item"><div class="kv-label">Training Cycle - 2</div><div class="kv-val">${esc(s.cycle2)}</div></div>
+          <div class="kv-item"><div class="kv-label">Training Cycle - 3</div><div class="kv-val">${esc(s.cycle3)}</div></div>
+          <div class="kv-item"><div class="kv-label">Current Status</div><div class="kv-val">${esc(s.status)}</div></div>
+        </div>
+      </div>
+
+      <div class="card section-card">
+        <div class="section-title">
+          <span>CDC Assessments &amp; Performance</span>
+        </div>
+        <div class="kv-list">
+          <div class="kv-item"><div class="kv-label">Coding Rank</div><div class="kv-val">${s.codingRankNum ? `#${esc(s.codingRank)}` : "-"}</div></div>
+          <div class="kv-item"><div class="kv-label">Assessments AVG</div><div class="kv-val">${esc(s.assessmentsAvg)}</div></div>
+          <div class="kv-item"><div class="kv-label">Odd Sem (TT-Att.)</div><div class="kv-val">${esc(s.oddAttendance)}</div></div>
+          <div class="kv-item"><div class="kv-label">Even Sem (TT-Att.)</div><div class="kv-val">${esc(s.evenAttendance)}</div></div>
+          <div class="kv-item"><div class="kv-label">CP Score</div><div class="kv-val">${esc(s.cpScore)}</div></div>
+          <div class="kv-item"><div class="kv-label">Comm. Score</div><div class="kv-val">${esc(s.commScore)}</div></div>
+        </div>
+        <div class="assessment-bars">${assessmentBarsHtml}</div>
+      </div>
+    </div>
+
+    <div id="codingProfilesSlot"></div>
+  `;
+
+  document.getElementById("refreshLiveCdcBtn").addEventListener("click", () => openStudent(s.rollNo, true));
+  document.getElementById("refreshCodingBtn").addEventListener("click", () => loadStudentCoding(s.rollNo, true));
+  document.getElementById("profileCompareBtn").addEventListener("click", () => addToCompare(s));
+  renderCodingProfilesSection();
+}
+
+function renderDistRows(entries, colorFn) {
+  const maxVal = Math.max(1, ...entries.map(([, v]) => v));
+  return `
+    <div class="dist-list">
+      ${entries
+        .map(([label, val]) => {
+          const w = Math.round((val / maxVal) * 100);
+          return `
+            <div class="dist-row">
+              <span class="dist-label" title="${esc(label)}">${esc(label)}</span>
+              <div class="dist-track"><div class="dist-fill ${colorFn(label)}" style="width:${w}%"></div></div>
+              <span class="dist-val">${val}</span>
+            </div>
+          `;
+        })
+        .join("")}
+    </div>
+  `;
+}
+
+function renderCodingProfilesSection() {
+  const slot = document.getElementById("codingProfilesSlot");
+  if (!slot) return;
+  if (!state.selectedCoding) {
+    slot.innerHTML = `<div class="card empty-state"><p>Loading live LeetCode, Codeforces, and CodeChef details...</p></div>`;
+    return;
+  }
+
+  const { leetcode: lc, codeforces: cf, codechef: cc, fetchedAt, fromCache } = state.selectedCoding;
+
+  slot.innerHTML = `
+    <div class="coding-grid">
+      ${renderLeetcodeCard(lc)}
+      ${renderCodeforcesCard(cf)}
+      ${renderCodechefCard(cc)}
+    </div>
+    <div class="sync-note">Coding profiles ${fromCache ? "served from cache" : "fetched live"} at <span class="mono">${esc(fetchedAt || "-")}</span></div>
+  `;
+}
+
+function renderPlatformUnavailable(title, obj) {
+  if (!obj || obj.status === "not_submitted") {
+    return `
+      <div class="card platform-card">
+        <div class="platform-head"><h3>${esc(title)}</h3><span class="status-pill status-neutral">Not Submitted</span></div>
+        <p class="muted">Student has not submitted a ${esc(title)} profile URL on the CDC portal.</p>
+      </div>
+    `;
+  }
+  return `
+    <div class="card platform-card">
+      <div class="platform-head">
+        <div>
+          <h3>${esc(title)}</h3>
+          ${obj.url ? `<a class="handle-link" href="${esc(obj.url)}" target="_blank" rel="noopener noreferrer">${esc(obj.handle || obj.url)}</a>` : ""}
+        </div>
+        <span class="status-pill status-warn">${esc(obj.status === "not_found" ? "Not Found" : "Unavailable")}</span>
+      </div>
+      <p class="muted">${esc(obj.error || "Could not load profile details.")}</p>
+    </div>
+  `;
+}
+
+function renderLeetcodeCard(lc) {
+  if (!lc || lc.status !== "ok") return renderPlatformUnavailable("LeetCode", lc);
+  const rows = [
+    ["Easy", lc.easy],
+    ["Medium", lc.medium],
+    ["Hard", lc.hard],
+  ];
+  const colorFn = (lbl) => (lbl === "Easy" ? "easy" : lbl === "Medium" ? "medium" : "hard");
+  const tagsHtml = (lc.topTags || [])
+    .map((t) => `<span class="tag-pill">${esc(t.tag)} (${t.count})</span>`)
+    .join("");
+
+  return `
+    <div class="card platform-card">
+      <div class="platform-head">
+        <div>
+          <h3>LeetCode</h3>
+          <a class="handle-link" href="${esc(lc.url)}" target="_blank" rel="noopener noreferrer">@${esc(lc.handle)} ↗</a>
+        </div>
+        <span class="status-pill status-pro">Live</span>
+      </div>
+      <div class="stat-mini-grid">
+        <div class="stat-mini"><div class="stat-mini-label">Contest Rating</div><div class="stat-mini-val">${lc.contestRating ?? "-"}</div></div>
+        <div class="stat-mini"><div class="stat-mini-label">Total Solved</div><div class="stat-mini-val">${lc.totalSolved}</div></div>
+        <div class="stat-mini"><div class="stat-mini-label">Active Days (1Y)</div><div class="stat-mini-val">${lc.activeDays ?? 0}</div></div>
+        <div class="stat-mini"><div class="stat-mini-label">Max Streak (1Y)</div><div class="stat-mini-val">${lc.maxStreak ? `${lc.maxStreak}d` : "-"}</div></div>
+        <div class="stat-mini"><div class="stat-mini-label">Contests</div><div class="stat-mini-val">${lc.contestsAttended}</div></div>
+        <div class="stat-mini"><div class="stat-mini-label">Global Rank</div><div class="stat-mini-val">${lc.contestGlobalRanking ? `#${lc.contestGlobalRanking.toLocaleString()}` : lc.profileRanking ? `#${lc.profileRanking.toLocaleString()}` : "-"}</div></div>
+      </div>
+      <div class="subblock-title">Questions by Difficulty</div>
+      ${renderDistRows(rows, colorFn)}
+      ${tagsHtml ? `<div class="subblock-title">Top Topics</div><div class="tag-cloud">${tagsHtml}</div>` : ""}
+    </div>
+  `;
+}
+
+function renderCodeforcesCard(cf) {
+  if (!cf || cf.status !== "ok") return renderPlatformUnavailable("Codeforces", cf);
+  const ratingRows = Object.entries(cf.ratingBuckets || {});
+  const divRows = Object.entries(cf.divisionBuckets || {}).filter(([, v]) => v > 0);
+  const colorFn = (lbl) => {
+    if (lbl.startsWith("Easy")) return "easy";
+    if (lbl.startsWith("Medium")) return "medium";
+    if (lbl.startsWith("Hard")) return "hard";
+    if (lbl.startsWith("Very")) return "veryhard";
+    return "neutral";
+  };
+
+  return `
+    <div class="card platform-card">
+      <div class="platform-head">
+        <div>
+          <h3>Codeforces</h3>
+          <a class="handle-link" href="${esc(cf.url)}" target="_blank" rel="noopener noreferrer">${esc(cf.handle)} ↗</a>
+        </div>
+        <span class="status-pill status-ok">${esc(cf.rank)}</span>
+      </div>
+      <div class="stat-mini-grid">
+        <div class="stat-mini"><div class="stat-mini-label">Contest Rating</div><div class="stat-mini-val">${cf.rating ?? "Unrated"}</div></div>
+        <div class="stat-mini"><div class="stat-mini-label">Max Rating</div><div class="stat-mini-val">${cf.maxRating ?? "-"}</div></div>
+        <div class="stat-mini"><div class="stat-mini-label">Total Solved</div><div class="stat-mini-val">${cf.totalSolved}</div></div>
+        <div class="stat-mini"><div class="stat-mini-label">Active Days</div><div class="stat-mini-val">${cf.activeDays ?? 0}${cf.activeDays365 != null ? ` (${cf.activeDays365} in 1Y)` : ""}</div></div>
+        <div class="stat-mini"><div class="stat-mini-label">Max Streak</div><div class="stat-mini-val">${cf.maxStreak ? `${cf.maxStreak}d` : "-"}</div></div>
+        <div class="stat-mini"><div class="stat-mini-label">Contests</div><div class="stat-mini-val">${cf.contestsAttended}</div></div>
+      </div>
+      <div class="subblock-title">Solved by Problem Rating</div>
+      ${renderDistRows(ratingRows, colorFn)}
+      <div class="subblock-title">Solved by Contest Division</div>
+      ${divRows.length ? renderDistRows(divRows, () => "div") : `<p class="muted">No solved contest problems recorded.</p>`}
+    </div>
+  `;
+}
+
+function renderCodechefCard(cc) {
+  if (!cc || cc.status !== "ok") return renderPlatformUnavailable("CodeChef", cc);
+  const rows = Object.entries(cc.ratingBuckets || {});
+  const colorFn = (lbl) => {
+    if (lbl.startsWith("Easy")) return "easy";
+    if (lbl.startsWith("Med-Easy") || lbl.startsWith("Medium")) return "medium";
+    if (lbl.startsWith("Hard")) return "hard";
+    if (lbl.startsWith("Very")) return "veryhard";
+    return "neutral";
+  };
+
+  return `
+    <div class="card platform-card">
+      <div class="platform-head">
+        <div>
+          <h3>CodeChef</h3>
+          <a class="handle-link" href="${esc(cc.url)}" target="_blank" rel="noopener noreferrer">@${esc(cc.handle)} ↗</a>
+        </div>
+        <span class="status-pill status-warn">${esc(cc.stars || "-")}</span>
+      </div>
+      <div class="stat-mini-grid">
+        <div class="stat-mini"><div class="stat-mini-label">Contest Rating</div><div class="stat-mini-val">${cc.rating ?? "-"}</div></div>
+        <div class="stat-mini"><div class="stat-mini-label">Highest Rating</div><div class="stat-mini-val">${cc.maxRating ?? "-"}</div></div>
+        <div class="stat-mini"><div class="stat-mini-label">Total Solved</div><div class="stat-mini-val">${cc.totalSolved}</div></div>
+        <div class="stat-mini"><div class="stat-mini-label">Active Days</div><div class="stat-mini-val">${cc.activeDays ?? 0}</div></div>
+        <div class="stat-mini"><div class="stat-mini-label">Max Streak</div><div class="stat-mini-val">${cc.maxStreak ? `${cc.maxStreak}d` : "-"}</div></div>
+        <div class="stat-mini"><div class="stat-mini-label">Contests</div><div class="stat-mini-val">${cc.contestsAttended}</div></div>
+      </div>
+      <div class="subblock-title">Recent Solved by Problem Rating (${cc.analyzedSolvedCount} analyzed)</div>
+      ${renderDistRows(rows, colorFn)}
+      ${cc.globalRank ? `<p class="muted">Global Rank: #${cc.globalRank.toLocaleString()}${cc.countryRank ? ` · Country Rank: #${cc.countryRank.toLocaleString()}` : ""}</p>` : ""}
+    </div>
+  `;
+}
+
+/* Compare View */
+async function renderCompareView(forceRefresh = false) {
+  const chipsEl = document.getElementById("compareChips");
+  const resEl = document.getElementById("compareResults");
+
+  chipsEl.innerHTML = state.compareQueue
+    .map(
+      (s) => `
+        <div class="student-chip">
+          <span><strong>${esc(s.name)}</strong> <span class="mono">(${esc(s.rollNo)})</span> · ${esc(s.branch)}</span>
+          <button type="button" class="chip-remove" data-remove-compare="${esc(s.rollNo)}" aria-label="Remove">&times;</button>
+        </div>
+      `
+    )
+    .join("");
+
+  document.getElementById("compareSlotStatus").textContent = `${state.compareQueue.length} / 4 selected`;
+  document.getElementById("refreshCompareBtn").disabled = state.compareQueue.length < 2;
+
+  if (state.compareQueue.length < 2) {
+    resEl.innerHTML = `
+      <div class="card empty-state">
+        <h2>Select ${2 - state.compareQueue.length} More Student${state.compareQueue.length === 1 ? "" : "s"}</h2>
+        <p>Add 2 to 4 students by entering their Roll No. or Name above (or clicking <strong>+ Compare</strong> in the Leaderboard).</p>
+      </div>
+    `;
+    return;
+  }
+
+  if (!forceRefresh && state.compareData && state.compareData.count === state.compareQueue.length) {
+    drawCompareMatrix(state.compareData.items);
+    return;
+  }
+
+  resEl.innerHTML = `<div class="card empty-state"><p>Fetching live CDC &amp; coding profile comparison for ${state.compareQueue.length} students...</p></div>`;
+  try {
+    const data = await apiJson("/api/compare", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        rolls: state.compareQueue.map((s) => s.rollNo),
+        refresh: forceRefresh,
+      }),
+    });
+    state.compareData = data;
+    drawCompareMatrix(data.items);
+    if (forceRefresh) showToast("Comparison refreshed live.");
+  } catch (err) {
+    resEl.innerHTML = `<div class="card empty-state"><p>Comparison failed: ${esc(err.message)}</p></div>`;
+  }
+}
+
+function drawCompareMatrix(items) {
+  const resEl = document.getElementById("compareResults");
+  const n = items.length;
+
+  const sections = [
+    {
+      title: "CDC Profile & Ranking",
+      rows: [
+        { label: "Roll No.", val: (it) => it.student.rollNo, mono: true },
+        { label: "Branch", val: (it) => it.student.branch },
+        { label: "Current Status", val: (it) => it.student.status },
+        { label: "Coding Rank", val: (it) => (it.student.codingRankNum ? `#${it.student.codingRank}` : "-"), num: (it) => it.student.codingRankNum, best: "min" },
+        { label: "Branch Rank", val: (it) => (it.student.branchRank ? `#${it.student.branchRank} / ${it.student.branchRankedTotal}` : "-"), num: (it) => it.student.branchRank, best: "min" },
+        { label: "Batch Percentile", val: (it) => (it.student.percentile !== null ? `${it.student.percentile}%` : "-"), num: (it) => it.student.percentile, best: "max" },
+      ],
+    },
+    {
+      title: "CDC Assessments & Attendance",
+      rows: [
+        { label: "Assessments AVG", val: (it) => it.student.assessmentsAvg, num: (it) => it.student.assessmentsAvgNum, best: "max" },
+        { label: "Assessment 1, 2, 3", val: (it) => it.student.assessment1 },
+        { label: "Assessment 4, 5, 6", val: (it) => it.student.assessment2 },
+        { label: "Odd Sem (TT-Att.)", val: (it) => it.student.oddAttendance, num: (it) => it.student.oddAttendanceNum, best: "max" },
+        { label: "Even Sem (TT-Att.)", val: (it) => it.student.evenAttendance, num: (it) => it.student.evenAttendanceNum, best: "max" },
+        { label: "CP Score", val: (it) => it.student.cpScore, num: (it) => it.student.cpScoreNum, best: "max" },
+        { label: "Comm. Score", val: (it) => it.student.commScore, num: (it) => it.student.commScoreNum, best: "max" },
+        { label: "Training Cycle 1 / 2 / 3", val: (it) => `${it.student.cycle1} | ${it.student.cycle2} | ${it.student.cycle3}` },
+      ],
+    },
+    {
+      title: "LeetCode (Real-Time)",
+      rows: [
+        {
+          label: "Profile Link",
+          html: (it) => {
+            const lc = it.coding.leetcode;
+            const u = validUrl(lc?.url || it.student.leetcodeUrl);
+            if (lc?.status === "ok" && u) return `<a class="handle-link" href="${esc(u)}" target="_blank" rel="noopener noreferrer">@${esc(lc.handle)} ↗</a>`;
+            if (u) return `<a class="handle-link" href="${esc(u)}" target="_blank" rel="noopener noreferrer">Open Profile ↗</a>`;
+            return "Not Submitted";
+          },
+        },
+        { label: "Contest Rating", val: (it) => it.coding.leetcode?.contestRating ?? "-", num: (it) => it.coding.leetcode?.contestRating ?? null, best: "max" },
+        { label: "Contests Attended", val: (it) => it.coding.leetcode?.contestsAttended ?? "-", num: (it) => it.coding.leetcode?.contestsAttended ?? null, best: "max" },
+        { label: "Active Days (1Y)", val: (it) => it.coding.leetcode?.activeDays ?? "-", num: (it) => it.coding.leetcode?.activeDays ?? null, best: "max" },
+        { label: "Total Solved", val: (it) => it.coding.leetcode?.totalSolved ?? "-", num: (it) => it.coding.leetcode?.totalSolved ?? null, best: "max" },
+        { label: "Easy Solved", val: (it) => it.coding.leetcode?.easy ?? "-", num: (it) => it.coding.leetcode?.easy ?? null, best: "max" },
+        { label: "Medium Solved", val: (it) => it.coding.leetcode?.medium ?? "-", num: (it) => it.coding.leetcode?.medium ?? null, best: "max" },
+        { label: "Hard Solved", val: (it) => it.coding.leetcode?.hard ?? "-", num: (it) => it.coding.leetcode?.hard ?? null, best: "max" },
+      ],
+    },
+    {
+      title: "Codeforces (Real-Time)",
+      rows: [
+        {
+          label: "Profile Link & Rank",
+          html: (it) => {
+            const cf = it.coding.codeforces;
+            const u = validUrl(cf?.url || it.student.codeforcesUrl);
+            if (cf?.status === "ok" && u) return `<a class="handle-link" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(cf.handle)} ↗</a> <span class="muted">(${esc(cf.rank)})</span>`;
+            if (u) return `<a class="handle-link" href="${esc(u)}" target="_blank" rel="noopener noreferrer">Open Profile ↗</a>`;
+            return "Not Submitted";
+          },
+        },
+        { label: "Contest Rating", val: (it) => it.coding.codeforces?.rating ?? "-", num: (it) => it.coding.codeforces?.rating ?? null, best: "max" },
+        { label: "Max Rating", val: (it) => it.coding.codeforces?.maxRating ?? "-", num: (it) => it.coding.codeforces?.maxRating ?? null, best: "max" },
+        { label: "Active Days", val: (it) => it.coding.codeforces?.activeDays ?? "-", num: (it) => it.coding.codeforces?.activeDays ?? null, best: "max" },
+        { label: "Total Solved", val: (it) => it.coding.codeforces?.totalSolved ?? "-", num: (it) => it.coding.codeforces?.totalSolved ?? null, best: "max" },
+        { label: "Easy (800-1100)", val: (it) => it.coding.codeforces?.ratingBuckets?.["Easy (800-1100)"] ?? "-", num: (it) => it.coding.codeforces?.ratingBuckets?.["Easy (800-1100)"] ?? null, best: "max" },
+        { label: "Medium (1200-1500)", val: (it) => it.coding.codeforces?.ratingBuckets?.["Medium (1200-1500)"] ?? "-", num: (it) => it.coding.codeforces?.ratingBuckets?.["Medium (1200-1500)"] ?? null, best: "max" },
+        { label: "Hard (1600-1900)", val: (it) => it.coding.codeforces?.ratingBuckets?.["Hard (1600-1900)"] ?? "-", num: (it) => it.coding.codeforces?.ratingBuckets?.["Hard (1600-1900)"] ?? null, best: "max" },
+        { label: "Very Hard (2000+)", val: (it) => it.coding.codeforces?.ratingBuckets?.["Very Hard (2000+)"] ?? "-", num: (it) => it.coding.codeforces?.ratingBuckets?.["Very Hard (2000+)"] ?? null, best: "max" },
+        { label: "By Division (1/2/3/4/Edu)", val: (it) => {
+          const d = it.coding.codeforces?.divisionBuckets;
+          if (!d) return "-";
+          return `D1:${d["Div. 1"] || 0} · D2:${d["Div. 2"] || 0} · D3:${d["Div. 3"] || 0} · D4:${d["Div. 4"] || 0} · Edu:${d["Educational"] || 0}`;
+        }},
+      ],
+    },
+    {
+      title: "CodeChef (Real-Time)",
+      rows: [
+        {
+          label: "Profile Link & Stars",
+          html: (it) => {
+            const cc = it.coding.codechef;
+            const u = validUrl(cc?.url || it.student.codechefUrl);
+            if (cc?.status === "ok" && u) return `<a class="handle-link" href="${esc(u)}" target="_blank" rel="noopener noreferrer">@${esc(cc.handle)} ↗</a> <span class="muted">(${esc(cc.stars)})</span>`;
+            if (u) return `<a class="handle-link" href="${esc(u)}" target="_blank" rel="noopener noreferrer">Open Profile ↗</a>`;
+            return "Not Submitted";
+          },
+        },
+        { label: "Contest Rating", val: (it) => it.coding.codechef?.rating ?? "-", num: (it) => it.coding.codechef?.rating ?? null, best: "max" },
+        { label: "Highest Rating", val: (it) => it.coding.codechef?.maxRating ?? "-", num: (it) => it.coding.codechef?.maxRating ?? null, best: "max" },
+        { label: "Active Days", val: (it) => it.coding.codechef?.activeDays ?? "-", num: (it) => it.coding.codechef?.activeDays ?? null, best: "max" },
+        { label: "Total Solved", val: (it) => it.coding.codechef?.totalSolved ?? "-", num: (it) => it.coding.codechef?.totalSolved ?? null, best: "max" },
+        { label: "Easy (<1200)", val: (it) => it.coding.codechef?.ratingBuckets?.["Easy (<1200)"] ?? "-", num: (it) => it.coding.codechef?.ratingBuckets?.["Easy (<1200)"] ?? null, best: "max" },
+        { label: "Med-Easy (1200-1499)", val: (it) => it.coding.codechef?.ratingBuckets?.["Med-Easy (1200-1499)"] ?? "-", num: (it) => it.coding.codechef?.ratingBuckets?.["Med-Easy (1200-1499)"] ?? null, best: "max" },
+        { label: "Medium (1500-1799)", val: (it) => it.coding.codechef?.ratingBuckets?.["Medium (1500-1799)"] ?? "-", num: (it) => it.coding.codechef?.ratingBuckets?.["Medium (1500-1799)"] ?? null, best: "max" },
+        { label: "Hard+ (1800+)", val: (it) => {
+          const b = it.coding.codechef?.ratingBuckets;
+          if (!b) return "-";
+          return (b["Hard (1800-2099)"] || 0) + (b["Very Hard (2100+)"] || 0);
+        }, num: (it) => {
+          const b = it.coding.codechef?.ratingBuckets;
+          if (!b) return null;
+          return (b["Hard (1800-2099)"] || 0) + (b["Very Hard (2100+)"] || 0);
+        }, best: "max" },
+      ],
+    },
+  ];
+
+  // Visual chart blocks
+  const visualMetrics = [
+    { title: "Assessments AVG", getVal: (it) => it.student.assessmentsAvgNum, fmt: (v) => v.toFixed(1), cls: "medium" },
+    { title: "CP Score (%)", getVal: (it) => it.student.cpScoreNum, fmt: (v) => `${v.toFixed(1)}%`, cls: "div" },
+    { title: "LeetCode Total Solved", getVal: (it) => it.coding.leetcode?.totalSolved ?? null, fmt: (v) => String(v), cls: "easy" },
+    {
+      title: "Total Active Days (LC + CF + CC)",
+      getVal: (it) => {
+        const lcD = it.coding.leetcode?.activeDays;
+        const cfD = it.coding.codeforces?.activeDays;
+        const ccD = it.coding.codechef?.activeDays;
+        if (lcD == null && cfD == null && ccD == null) return null;
+        return (lcD || 0) + (cfD || 0) + (ccD || 0);
+      },
+      fmt: (v) => `${v}d`,
+      cls: "veryhard",
+    },
+  ];
+
+  const visualHtml = `
+    <div class="visual-compare-grid">
+      ${visualMetrics
+        .map((vm) => {
+          const vals = items.map((it) => vm.getVal(it) || 0);
+          const maxV = Math.max(1, ...vals);
+          return `
+            <div class="card visual-compare-card">
+              <h3>${esc(vm.title)}</h3>
+              <div class="dist-list">
+                ${items
+                  .map((it) => {
+                    const v = vm.getVal(it);
+                    const pct = v !== null ? Math.round((v / maxV) * 100) : 0;
+                    return `
+                      <div class="dist-row">
+                        <span class="dist-label">${esc(it.student.name)}</span>
+                        <div class="dist-track"><div class="dist-fill ${vm.cls}" style="width:${pct}%"></div></div>
+                        <span class="dist-val">${v !== null ? esc(vm.fmt(v)) : "-"}</span>
+                      </div>
+                    `;
+                  })
+                  .join("")}
+              </div>
+            </div>
+          `;
+        })
+        .join("")}
+    </div>
+  `;
+
+  const tableHeaderCols = items
+    .map(
+      (it) => `
+        <th>
+          <div style="font-size:14px;font-weight:750;color:var(--text)">${esc(it.student.name)}</div>
+          <div class="mono" style="font-size:12px;color:var(--text-muted)">${esc(it.student.rollNo)} · ${esc(it.student.branch)}</div>
+        </th>
+      `
+    )
+    .join("");
+
+  const tableBodyHtml = sections
+    .map((sec) => {
+      const secRow = `<tr class="compare-section-row"><td colspan="${n + 1}">${esc(sec.title)}</td></tr>`;
+      const rowsHtml = sec.rows
+        .map((row) => {
+          let bestVal = null;
+          if (row.num && row.best) {
+            const nums = items.map(row.num).filter((v) => v !== null && v !== undefined);
+            if (nums.length > 0) {
+              bestVal = row.best === "min" ? Math.min(...nums) : Math.max(...nums);
+            }
+          }
+          const cells = items
+            .map((it) => {
+              const displayHtml = row.html ? row.html(it) : esc(row.val(it));
+              const numeric = row.num ? row.num(it) : null;
+              const isBest = bestVal !== null && numeric !== null && numeric === bestVal && items.length > 1;
+              return `<td class="compare-val-cell ${row.mono ? "mono" : ""} ${isBest ? "is-best" : ""}">${displayHtml}${isBest ? `<span class="best-badge">Best</span>` : ""}</td>`;
+            })
+            .join("");
+          return `<tr><td class="compare-metric-col">${esc(row.label)}</td>${cells}</tr>`;
+        })
+        .join("");
+      return secRow + rowsHtml;
+    })
+    .join("");
+
+  resEl.innerHTML = `
+    ${visualHtml}
+    <div class="card compare-table-card">
+      <div class="table-wrap">
+        <table class="compare-table">
+          <thead>
+            <tr>
+              <th class="compare-metric-col">Metric</th>
+              ${tableHeaderCols}
+            </tr>
+          </thead>
+          <tbody>${tableBodyHtml}</tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+/* Batch Analytics */
+function renderAnalytics() {
+  const data = state.overview;
+  if (!data) return;
+  const container = document.getElementById("analyticsContent");
+  const maxStatus = Math.max(1, ...data.statuses.map((s) => s.count));
+
+  container.innerHTML = `
+    <div class="card section-card">
+      <div class="section-title"><span>Branch-Wise CDC Summary</span></div>
+      <div class="table-wrap">
+        <table class="data-table" style="min-width:680px">
+          <thead>
+            <tr>
+              <th>Branch</th>
+              <th class="col-right">Students</th>
+              <th class="col-right">Ranked</th>
+              <th class="col-center">Best Coding Rank</th>
+              <th class="col-right">Avg Assessments</th>
+              <th class="col-right">Avg CP Score</th>
+              <th class="col-right">Avg Odd Att.</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${data.branches
+              .map(
+                (b) => `
+                  <tr onclick="filterByBranch('${esc(b.branch)}')">
+                    <td><span class="branch-pill">${esc(b.branch)}</span></td>
+                    <td class="col-right num">${b.total}</td>
+                    <td class="col-right num">${b.ranked}</td>
+                    <td class="col-center num">${b.bestRank ? `#${b.bestRank}` : "-"}</td>
+                    <td class="col-right num">${b.avgAssessment ?? "-"}</td>
+                    <td class="col-right num">${b.avgCpScore != null ? `${b.avgCpScore}%` : "-"}</td>
+                    <td class="col-right num">${b.avgAttendance != null ? `${b.avgAttendance}%` : "-"}</td>
+                  </tr>
+                `
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card section-card">
+      <div class="section-title"><span>Current CDC Status Distribution</span></div>
+      <div class="dist-list">
+        ${data.statuses
+          .map((s) => {
+            const w = Math.round((s.count / maxStatus) * 100);
+            const pct = ((s.count / data.totalStudents) * 100).toFixed(1);
+            return `
+              <div class="status-dist-row">
+                <span class="dist-label">${esc(s.status)}</span>
+                <div class="dist-track"><div class="dist-fill" style="width:${w}%"></div></div>
+                <span class="dist-val">${s.count} (${pct}%)</span>
+              </div>
+            `;
+          })
+          .join("")}
+      </div>
+    </div>
+  `;
+}
+
+window.filterByBranch = function (branch) {
+  state.branch = branch;
+  state.page = 1;
+  document.getElementById("branchFilter").value = branch;
+  switchTab("leaderboard");
+  loadLeaderboard();
+};
+
+/* Autocomplete Helper */
+function setupAutocomplete(inputEl, dropdownEl, onSelectStudent) {
+  let timer = null;
+  inputEl.addEventListener("input", () => {
+    clearTimeout(timer);
+    const q = inputEl.value.trim();
+    if (!q) {
+      dropdownEl.classList.add("hidden");
+      dropdownEl.innerHTML = "";
+      return;
+    }
+    timer = setTimeout(async () => {
+      try {
+        const res = await apiJson(`/api/students?q=${encodeURIComponent(q)}&limit=8`);
+        let html = res.items
+          .map(
+            (s) => `
+              <div class="ac-item" data-ac-roll="${esc(s.rollNo)}">
+                <div class="ac-main">
+                  <div class="ac-name">${esc(s.name)}</div>
+                  <div class="ac-sub"><span class="mono">${esc(s.rollNo)}</span> · ${esc(s.branch)} · Rank ${s.codingRankNum ? `#${s.codingRank}` : "-"}</div>
+                </div>
+                <div class="ac-actions">
+                  <span class="status-pill ${statusClass(s.status)}">${esc(s.status)}</span>
+                </div>
+              </div>
+            `
+          )
+          .join("");
+
+        if (res.items.length === 0 && /^\d{6,}$/.test(q)) {
+          html = `
+            <div class="ac-item" data-ac-live="${esc(q)}">
+              <div class="ac-main">
+                <div class="ac-name">Fetch Roll No. ${esc(q)} live from CDC</div>
+                <div class="ac-sub">Not in local cache — query the CDC page directly</div>
+              </div>
+            </div>
+          `;
+        } else if (!html) {
+          html = `<div class="ac-item"><div class="ac-sub">No matching students found</div></div>`;
+        }
+
+        dropdownEl.innerHTML = html;
+        dropdownEl.classList.remove("hidden");
+
+        dropdownEl.querySelectorAll("[data-ac-roll]").forEach((el) => {
+          el.addEventListener("click", () => {
+            const r = el.getAttribute("data-ac-roll");
+            const found = res.items.find((x) => x.rollNo === r);
+            dropdownEl.classList.add("hidden");
+            inputEl.value = "";
+            if (found) onSelectStudent(found, false);
+          });
+        });
+
+        dropdownEl.querySelectorAll("[data-ac-live]").forEach((el) => {
+          el.addEventListener("click", () => {
+            const r = el.getAttribute("data-ac-live");
+            dropdownEl.classList.add("hidden");
+            inputEl.value = "";
+            onSelectStudent({ rollNo: r, name: r, branch: "-" }, true);
+          });
+        });
+      } catch (_) {}
+    }, 180);
+  });
+
+  document.addEventListener("click", (e) => {
+    if (!dropdownEl.contains(e.target) && e.target !== inputEl) {
+      dropdownEl.classList.add("hidden");
+    }
+  });
+}
+
+/* Event Bindings */
+function init() {
+  document.querySelectorAll(".nav-tab").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  });
+
+  document.getElementById("brandHome").addEventListener("click", () => switchTab("leaderboard"));
+
+  let tableSearchTimer = null;
+  document.getElementById("tableSearch").addEventListener("input", (e) => {
+    clearTimeout(tableSearchTimer);
+    tableSearchTimer = setTimeout(() => {
+      state.q = e.target.value;
+      state.page = 1;
+      loadLeaderboard();
+    }, 200);
+  });
+
+  document.getElementById("branchFilter").addEventListener("change", (e) => {
+    state.branch = e.target.value;
+    state.page = 1;
+    loadLeaderboard();
+  });
+
+  document.getElementById("statusFilter").addEventListener("change", (e) => {
+    state.status = e.target.value;
+    state.page = 1;
+    loadLeaderboard();
+  });
+
+  document.getElementById("sortBy").addEventListener("change", (e) => {
+    state.sortBy = e.target.value;
+    state.page = 1;
+    loadLeaderboard();
+  });
+
+  document.getElementById("sortOrder").addEventListener("change", (e) => {
+    state.sortOrder = e.target.value;
+    state.page = 1;
+    loadLeaderboard();
+  });
+
+  document.getElementById("rankedOnlyToggle").addEventListener("change", (e) => {
+    state.rankedOnly = e.target.checked;
+    state.page = 1;
+    loadLeaderboard();
+  });
+
+  document.getElementById("resetFiltersBtn").addEventListener("click", () => {
+    state.q = "";
+    state.branch = "ALL";
+    state.status = "ALL";
+    state.rankedOnly = false;
+    state.sortBy = "codingRank";
+    state.sortOrder = "asc";
+    state.page = 1;
+    document.getElementById("tableSearch").value = "";
+    document.getElementById("branchFilter").value = "ALL";
+    document.getElementById("statusFilter").value = "ALL";
+    document.getElementById("rankedOnlyToggle").checked = false;
+    document.getElementById("sortBy").value = "codingRank";
+    document.getElementById("sortOrder").value = "asc";
+    loadLeaderboard();
+  });
+
+  document.getElementById("prevPageBtn").addEventListener("click", () => {
+    if (state.page > 1) {
+      state.page -= 1;
+      loadLeaderboard();
+    }
+  });
+
+  document.getElementById("nextPageBtn").addEventListener("click", () => {
+    if (state.page < state.totalPages) {
+      state.page += 1;
+      loadLeaderboard();
+    }
+  });
+
+  function handleListClick(e) {
+    if (e.target.closest("a.plat-link, .plat-link")) return;
+    const cmpBtn = e.target.closest("[data-compare-roll]");
+    if (cmpBtn) {
+      e.stopPropagation();
+      const roll = cmpBtn.getAttribute("data-compare-roll");
+      const item = (state.lastLeaderboardItems || []).find((x) => x.rollNo === roll);
+      if (item) addToCompare(item);
+      return;
+    }
+    const viewBtn = e.target.closest("[data-view-roll]");
+    if (viewBtn) {
+      e.stopPropagation();
+      openStudent(viewBtn.getAttribute("data-view-roll"), false);
+      return;
+    }
+    const row = e.target.closest("[data-roll]");
+    if (row) {
+      openStudent(row.getAttribute("data-roll"), false);
+    }
+  }
+
+  document.getElementById("leaderboardBody").addEventListener("click", handleListClick);
+  const mobileListEl = document.getElementById("mobileLeaderboardList");
+  if (mobileListEl) mobileListEl.addEventListener("click", handleListClick);
+
+  document.getElementById("directRollBtn").addEventListener("click", () => {
+    const r = document.getElementById("directRollInput").value.trim();
+    if (r) openStudent(r, true);
+  });
+
+  document.getElementById("directRollInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      const r = e.target.value.trim();
+      if (r) openStudent(r, true);
+    }
+  });
+
+  setupAutocomplete(
+    document.getElementById("globalSearchInput"),
+    document.getElementById("globalSearchDropdown"),
+    (stu, isLive) => openStudent(stu.rollNo, isLive)
+  );
+
+  setupAutocomplete(
+    document.getElementById("compareSearchInput"),
+    document.getElementById("compareSearchDropdown"),
+    async (stu, isLive) => {
+      if (isLive) {
+        try {
+          const resp = await apiJson(`/api/student/${encodeURIComponent(stu.rollNo)}?live=true`);
+          addToCompare(resp.student);
+        } catch (err) {
+          showToast(err.message);
+        }
+      } else {
+        addToCompare(stu);
+      }
+    }
+  );
+
+  document.getElementById("refreshCompareBtn").addEventListener("click", () => renderCompareView(true));
+  document.getElementById("clearCompareBtn").addEventListener("click", clearCompare);
+  document.getElementById("trayClearBtn").addEventListener("click", clearCompare);
+  document.getElementById("trayGoBtn").addEventListener("click", () => switchTab("compare"));
+
+  document.addEventListener("click", (e) => {
+    const rem = e.target.closest("[data-remove-compare]");
+    if (rem) {
+      removeFromCompare(rem.getAttribute("data-remove-compare"));
+    }
+  });
+
+  updateFloatingTray();
+  loadOverview().then(loadLeaderboard);
+}
+
+init();
+

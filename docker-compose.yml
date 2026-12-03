@@ -1,0 +1,19 @@
+services:
+  cdc_portal:
+    build: .
+    container_name: cdc_portal
+    restart: unless-stopped
+    shm_size: "512mb"
+    environment:
+      PORT: "8080"
+      CDC_DATA_DIR: "/data"
+      CHROMIUM_PATH: "/usr/bin/chromium"
+      LIVE_RATE_LIMIT_PER_MIN: "15"
+    ports:
+      - "8080:8080"
+    volumes:
+      - cdc_data:/data
+
+volumes:
+  cdc_data:
+
