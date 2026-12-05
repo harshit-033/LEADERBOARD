@@ -496,6 +496,38 @@ select {
   color: var(--text-muted);
 }
 
+.table-meta-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-variant-numeric: tabular-nums;
+}
+
+.sync-pill.is-done {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.sync-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
 .hint-text {
   font-size: 12.5px;
 }

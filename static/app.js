@@ -16,6 +16,8 @@ const state = {
   compareQueue: [], // [{ rollNo, name, branch, codingRank }] max 4
   compareData: null,
   edithHistory: [],
+  syncPollTimer: null,
+  lastSyncRefreshProcessed: 0,
 };
 
 function esc(val) {
@@ -89,7 +91,26 @@ function isInCompare(rollNo) {
   return state.compareQueue.some((s) => s.rollNo === rollNo);
 }
 
-function switchTab(tabName) {
+function syncUrlHash() {
+  let nextHash = "";
+  if (state.tab === "profile" && state.selectedRoll) {
+    nextHash = `#profile=${encodeURIComponent(state.selectedRoll)}`;
+  } else if (state.tab === "compare") {
+    const rolls = state.compareQueue.map((s) => s.rollNo).join(",");
+    nextHash = rolls ? `#compare=${encodeURIComponent(rolls)}` : "#compare";
+  } else if (state.tab === "analytics") {
+    nextHash = "#analytics";
+  } else {
+    nextHash = "#leaderboard";
+  }
+  if (window.location.hash !== nextHash) {
+    try {
+      history.replaceState(null, "", nextHash);
+    } catch (_) {}
+  }
+}
+
+function switchTab(tabName, skipCompareRender = false) {
   state.tab = tabName;
   document.querySelectorAll(".nav-tab").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.tab === tabName);
@@ -98,12 +119,13 @@ function switchTab(tabName) {
     panel.classList.toggle("active", panel.id === `tab-${tabName}`);
   });
   updateFloatingTray();
-  if (tabName === "compare") {
+  if (tabName === "compare" && !skipCompareRender) {
     renderCompareView();
   } else if (tabName === "analytics" && state.overview) {
     renderAnalytics();
   }
   updateEdithContextLabel();
+  syncUrlHash();
 }
 
 function updateFloatingTray() {
@@ -160,6 +182,7 @@ function addToCompare(studentSummary) {
   });
   state.compareData = null;
   updateFloatingTray();
+  syncUrlHash();
   renderLeaderboardRows(state.lastLeaderboardItems || []);
   if (state.selectedStudent && state.selectedStudent.rollNo === studentSummary.rollNo) {
     renderProfileView();
@@ -173,6 +196,7 @@ function removeFromCompare(rollNo) {
   state.compareQueue = state.compareQueue.filter((s) => s.rollNo !== rollNo);
   state.compareData = null;
   updateFloatingTray();
+  syncUrlHash();
   renderLeaderboardRows(state.lastLeaderboardItems || []);
   if (state.selectedStudent && state.selectedStudent.rollNo === rollNo) {
     renderProfileView();
@@ -186,6 +210,7 @@ function clearCompare() {
   state.compareQueue = [];
   state.compareData = null;
   updateFloatingTray();
+  syncUrlHash();
   renderLeaderboardRows(state.lastLeaderboardItems || []);
   if (state.selectedStudent) renderProfileView();
   if (state.tab === "compare") renderCompareView();
@@ -353,6 +378,7 @@ async function openStudent(rollNo, live = false, refreshCoding = false) {
   if (!cleanRoll) return;
   switchTab("profile");
   state.selectedRoll = cleanRoll;
+  syncUrlHash();
   document.getElementById("profileEmptyState").classList.add("hidden");
   const container = document.getElementById("profileContent");
   container.classList.remove("hidden");
@@ -1232,7 +1258,8 @@ function init() {
     btn.textContent = "Refreshing...";
     try {
       await Promise.all([loadOverview(), loadLeaderboard()]);
-      showToast("Leaderboard data refreshed.");
+      await startLiveCdcSync(true);
+      showToast("Live CDC data sync started for leaderboard.");
     } catch (err) {
       showToast(err.message);
     } finally {
@@ -1300,11 +1327,12 @@ function init() {
     try {
       await loadOverview();
       renderAnalytics();
+      await startLiveCdcSync(true);
       const note = document.getElementById("analyticsUpdatedNote");
       if (note) {
-        note.textContent = `Last refreshed at ${new Date().toLocaleTimeString()} · ${state.overview.totalStudents} students`;
+        note.textContent = `Live CDC sync started at ${new Date().toLocaleTimeString()} · ${state.overview.totalStudents} students`;
       }
-      showToast("Batch analytics refreshed.");
+      showToast("Batch analytics & live CDC sync started.");
     } catch (err) {
       showToast(err.message);
     } finally {
@@ -1362,13 +1390,115 @@ function init() {
 
   updateFloatingTray();
   updateEdithContextLabel();
-  loadOverview()
-    .then(loadLeaderboard)
-    .catch((err) => {
-      const msg = err && err.message ? err.message : "Failed to load student data.";
-      document.getElementById("tableCountInfo").textContent = msg;
-      document.getElementById("leaderboardBody").innerHTML = `<tr><td colspan="11" class="empty-cell">${esc(msg)} <button class="btn btn-primary btn-sm" type="button" onclick="location.reload()">Retry</button></td></tr>`;
+  restoreFromHashAndSync();
+}
+
+function renderSyncPill(status) {
+  const pill = document.getElementById("syncStatusPill");
+  if (!pill || !status) return;
+  if (status.running) {
+    pill.classList.remove("hidden", "is-done");
+    pill.innerHTML = `<span class="sync-dot"></span><span>Live CDC sync: ${status.processed || 0}/${status.total || 0}</span>`;
+  } else if (status.lastCompletedAt) {
+    pill.classList.remove("hidden");
+    pill.classList.add("is-done");
+    pill.innerHTML = `<span class="sync-dot"></span><span>Live CDC synced</span>`;
+  } else if (status.error) {
+    pill.classList.remove("hidden", "is-done");
+    pill.textContent = "Live CDC sync paused";
+  }
+}
+
+async function startLiveCdcSync(force = false) {
+  const priorityRolls = (state.lastLeaderboardItems || []).slice(0, 20).map((s) => s.rollNo);
+  try {
+    const st = await apiJson("/api/sync/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ force, priorityRolls }),
     });
+    renderSyncPill(st);
+    if (st.running) {
+      state.lastSyncRefreshProcessed = st.processed || 0;
+      ensureSyncPolling();
+    }
+  } catch (_) {}
+}
+
+function ensureSyncPolling() {
+  if (state.syncPollTimer) return;
+  state.syncPollTimer = setInterval(async () => {
+    try {
+      const st = await apiJson("/api/sync/status");
+      renderSyncPill(st);
+      const curProc = st.processed || 0;
+      if (curProc - state.lastSyncRefreshProcessed >= 20 || !st.running) {
+        state.lastSyncRefreshProcessed = curProc;
+        await Promise.all([loadOverview(), loadLeaderboard()]);
+        if (state.tab === "analytics" && state.overview) {
+          renderAnalytics();
+        }
+      }
+      if (!st.running) {
+        clearInterval(state.syncPollTimer);
+        state.syncPollTimer = null;
+      }
+    } catch (_) {
+      clearInterval(state.syncPollTimer);
+      state.syncPollTimer = null;
+    }
+  }, 3000);
+}
+
+async function restoreFromHashAndSync() {
+  try {
+    await loadOverview();
+    await loadLeaderboard();
+  } catch (err) {
+    const msg = err && err.message ? err.message : "Failed to load student data.";
+    document.getElementById("tableCountInfo").textContent = msg;
+    document.getElementById("leaderboardBody").innerHTML = `<tr><td colspan="11" class="empty-cell">${esc(msg)} <button class="btn btn-primary btn-sm" type="button" onclick="location.reload()">Retry</button></td></tr>`;
+  }
+
+  const hash = window.location.hash || "";
+  if (hash.startsWith("#profile=")) {
+    const roll = decodeURIComponent(hash.slice("#profile=".length)).trim();
+    if (roll) {
+      await openStudent(roll, true, true);
+      startLiveCdcSync(false);
+      return;
+    }
+  } else if (hash.startsWith("#compare=")) {
+    const rawRolls = decodeURIComponent(hash.slice("#compare=".length))
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 4);
+    if (rawRolls.length > 0) {
+      try {
+        const stuList = await Promise.all(
+          rawRolls.map((r) => apiJson(`/api/student/${encodeURIComponent(r)}?live=false`).then((d) => d.student))
+        );
+        state.compareQueue = stuList.map((s) => ({
+          rollNo: s.rollNo,
+          name: s.name,
+          branch: s.branch,
+          codingRank: s.codingRank,
+        }));
+        state.compareData = null;
+        switchTab("compare", state.compareQueue.length >= 2);
+        if (state.compareQueue.length >= 2) {
+          await renderCompareView(true);
+        }
+        startLiveCdcSync(false);
+        return;
+      } catch (_) {}
+    }
+  } else if (hash === "#analytics") {
+    switchTab("analytics");
+  }
+
+  startLiveCdcSync(false);
 }
 
 /* EDITH AI Assistant & On-Demand Report Generator */

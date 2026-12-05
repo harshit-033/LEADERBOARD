@@ -40,6 +40,22 @@ _rate_lock = threading.Lock()
 _rate_buckets: dict[str, deque[float]] = {}
 _roll_locks: dict[str, asyncio.Lock] = {}
 
+SYNC_COOLDOWN_SECONDS = int(os.getenv("CDC_SYNC_COOLDOWN_SECONDS", "300"))
+_sync_lock = threading.Lock()
+_sync_task: asyncio.Task[None] | None = None
+_sync_priority_queue: deque[str] = deque()
+_sync_state: dict[str, Any] = {
+    "running": False,
+    "processed": 0,
+    "total": 0,
+    "updated": 0,
+    "failed": 0,
+    "lastStartedAt": None,
+    "lastCompletedAt": None,
+    "lastCompletedEpoch": 0.0,
+    "error": None,
+}
+
 
 def _get_client_ip(request: Request) -> str:
     xff = request.headers.get("x-forwarded-for", "").strip()
@@ -248,6 +264,8 @@ def _build_enriched_roster() -> tuple[list[dict[str, Any]], dict[str, dict[str, 
 async def lifespan(_: FastAPI):
     _load_cdc_store()
     yield
+    if _sync_task and not _sync_task.done():
+        _sync_task.cancel()
     _live_client.close()
 
 
@@ -288,6 +306,11 @@ class EdithChatRequest(BaseModel):
 class EdithReportRequest(BaseModel):
     mode: str = Field(..., pattern="^(profile|compare)$")
     rolls: list[str] = Field(..., min_length=1, max_length=4)
+
+
+class SyncStartRequest(BaseModel):
+    force: bool = False
+    priorityRolls: list[str] = Field(default_factory=list, max_length=100)
 
 
 @app.get("/")
@@ -552,6 +575,139 @@ async def compare_students(request: Request, req: CompareRequest) -> dict[str, A
         items.append({"student": stu, "coding": coding})
 
     return {"count": len(items), "items": items}
+
+
+def _snapshot_sync_state() -> dict[str, Any]:
+    with _sync_lock:
+        return {k: v for k, v in _sync_state.items() if k != "lastCompletedEpoch"}
+
+
+async def _run_background_cdc_sync(initial_priority: list[str]) -> None:
+    try:
+        with _cdc_lock:
+            all_rolls = list(_cdc_store.keys())
+
+        ordered: list[str] = []
+        seen: set[str] = set()
+        for r in initial_priority:
+            cr = str(r).strip()
+            if cr and cr in _cdc_store and cr not in seen:
+                ordered.append(cr)
+                seen.add(cr)
+        for r in all_rolls:
+            if r not in seen:
+                ordered.append(r)
+                seen.add(r)
+
+        with _sync_lock:
+            _sync_state["total"] = len(ordered)
+
+        pending = deque(ordered)
+        processed_set: set[str] = set()
+        chunk_size = 10
+        unsaved = 0
+
+        while pending or _sync_priority_queue:
+            batch: list[str] = []
+            with _sync_lock:
+                while _sync_priority_queue and len(batch) < chunk_size:
+                    pr = _sync_priority_queue.popleft()
+                    if pr not in processed_set and pr in _cdc_store:
+                        batch.append(pr)
+                        processed_set.add(pr)
+            while pending and len(batch) < chunk_size:
+                nxt = pending.popleft()
+                if nxt not in processed_set:
+                    batch.append(nxt)
+                    processed_set.add(nxt)
+
+            if not batch:
+                continue
+
+            results = await asyncio.to_thread(_live_client.fetch_students_batch, batch)
+            now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            ok_in_chunk = 0
+            fail_in_chunk = 0
+            with _cdc_lock:
+                for item in results:
+                    rno = item.get("rollNo")
+                    res = item.get("res") or {}
+                    if item.get("ok") and res.get("success") and res.get("student") and rno:
+                        existing = _cdc_store.get(rno, {})
+                        _cdc_store[rno] = {
+                            "rollNo": rno,
+                            "student": res["student"],
+                            "seating": existing.get("seating", {}),
+                            "fetchedAt": now_iso,
+                        }
+                        ok_in_chunk += 1
+                    else:
+                        fail_in_chunk += 1
+                unsaved += ok_in_chunk
+                if unsaved >= 40:
+                    _save_cdc_store()
+                    unsaved = 0
+
+            with _sync_lock:
+                _sync_state["processed"] += len(batch)
+                _sync_state["updated"] += ok_in_chunk
+                _sync_state["failed"] += fail_in_chunk
+
+            await asyncio.sleep(0.05)
+
+        if unsaved > 0:
+            with _cdc_lock:
+                _save_cdc_store()
+
+        with _sync_lock:
+            _sync_state["running"] = False
+            _sync_state["lastCompletedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            _sync_state["lastCompletedEpoch"] = time.monotonic()
+            _sync_state["error"] = None
+    except Exception as exc:
+        with _sync_lock:
+            _sync_state["running"] = False
+            _sync_state["error"] = str(exc)
+
+
+@app.get("/api/sync/status")
+async def sync_status() -> dict[str, Any]:
+    return _snapshot_sync_state()
+
+
+@app.post("/api/sync/start")
+async def sync_start(req: SyncStartRequest | None = None) -> dict[str, Any]:
+    global _sync_task
+    force = req.force if req else False
+    priority = [r.strip() for r in (req.priorityRolls if req else []) if r.strip()]
+    now_mono = time.monotonic()
+
+    with _sync_lock:
+        if _sync_state["running"]:
+            for r in reversed(priority):
+                if r not in _sync_priority_queue:
+                    _sync_priority_queue.appendleft(r)
+            return {
+                "started": False,
+                "alreadyRunning": True,
+                **{k: v for k, v in _sync_state.items() if k != "lastCompletedEpoch"},
+            }
+
+        since_last = now_mono - float(_sync_state.get("lastCompletedEpoch") or 0.0)
+        if not force and _sync_state.get("lastCompletedAt") and since_last < SYNC_COOLDOWN_SECONDS:
+            return {"started": False, "cooldown": True, **{k: v for k, v in _sync_state.items() if k != "lastCompletedEpoch"}}
+
+        _sync_priority_queue.clear()
+        _sync_state["running"] = True
+        _sync_state["processed"] = 0
+        _sync_state["total"] = len(_cdc_store)
+        _sync_state["updated"] = 0
+        _sync_state["failed"] = 0
+        _sync_state["lastStartedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        _sync_state["error"] = None
+
+    _sync_task = asyncio.create_task(_run_background_cdc_sync(priority))
+    return {"started": True, **_snapshot_sync_state()}
 
 
 _STOPWORDS = {
