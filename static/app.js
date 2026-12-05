@@ -1362,7 +1362,13 @@ function init() {
 
   updateFloatingTray();
   updateEdithContextLabel();
-  loadOverview().then(loadLeaderboard);
+  loadOverview()
+    .then(loadLeaderboard)
+    .catch((err) => {
+      const msg = err && err.message ? err.message : "Failed to load student data.";
+      document.getElementById("tableCountInfo").textContent = msg;
+      document.getElementById("leaderboardBody").innerHTML = `<tr><td colspan="11" class="empty-cell">${esc(msg)} <button class="btn btn-primary btn-sm" type="button" onclick="location.reload()">Retry</button></td></tr>`;
+    });
 }
 
 /* EDITH AI Assistant & On-Demand Report Generator */
