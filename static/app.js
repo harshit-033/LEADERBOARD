@@ -15,6 +15,7 @@ const state = {
   selectedCoding: null,
   compareQueue: [], // [{ rollNo, name, branch, codingRank }] max 4
   compareData: null,
+  edithHistory: [],
 };
 
 function esc(val) {
@@ -38,7 +39,7 @@ function showToast(msg) {
 }
 
 async function apiJson(url, options = {}) {
-  const resp = await fetch(url, options);
+  const resp = await fetch(url, { cache: "no-store", ...options });
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
     throw new Error(data.detail || `Request failed (${resp.status})`);
@@ -102,6 +103,7 @@ function switchTab(tabName) {
   } else if (tabName === "analytics" && state.overview) {
     renderAnalytics();
   }
+  updateEdithContextLabel();
 }
 
 function updateFloatingTray() {
@@ -113,11 +115,15 @@ function updateFloatingTray() {
 
   const refreshCompareBtn = document.getElementById("refreshCompareBtn");
   if (refreshCompareBtn) refreshCompareBtn.disabled = count < 2;
+  const genCmpReportBtn = document.getElementById("generateCompareReportBtn");
+  if (genCmpReportBtn) genCmpReportBtn.disabled = count < 2;
 
   if (count === 0 || state.tab === "compare") {
     tray.classList.add("hidden");
+    document.body.classList.remove("has-tray");
   } else {
     tray.classList.remove("hidden");
+    document.body.classList.add("has-tray");
   }
 
   document.getElementById("trayCount").textContent = String(count);
@@ -197,6 +203,8 @@ async function loadOverview() {
   statusSel.innerHTML =
     `<option value="ALL">All Statuses</option>` +
     data.statuses.map((s) => `<option value="${esc(s.status)}">${esc(s.status)} (${s.count})</option>`).join("");
+  branchSel.value = state.branch;
+  statusSel.value = state.status;
 
   document.getElementById("kpiGrid").innerHTML = `
     <div class="kpi-card">
@@ -340,7 +348,7 @@ function renderLeaderboardRows(items) {
   }
 }
 
-async function openStudent(rollNo, live = false) {
+async function openStudent(rollNo, live = false, refreshCoding = false) {
   const cleanRoll = String(rollNo || "").trim();
   if (!cleanRoll) return;
   switchTab("profile");
@@ -359,7 +367,7 @@ async function openStudent(rollNo, live = false) {
       showToast(`Live CDC data refreshed for ${stuResp.student.name}`);
       loadLeaderboard();
     }
-    loadStudentCoding(cleanRoll, false);
+    loadStudentCoding(cleanRoll, refreshCoding);
   } catch (err) {
     container.innerHTML = `
       <div class="card empty-state">
@@ -454,6 +462,7 @@ function renderProfileView() {
         </div>
       </div>
       <div class="hero-actions">
+        <button class="btn btn-edith" type="button" id="generateProfileReportBtn">Generate Report</button>
         <button class="btn btn-primary" type="button" id="refreshLiveCdcBtn">Refresh Live from CDC</button>
         <button class="btn btn-secondary" type="button" id="refreshCodingBtn">Refresh Coding Profiles</button>
         <button class="btn ${inCmp ? "btn-primary" : "btn-outline-brand"}" type="button" id="profileCompareBtn">
@@ -462,6 +471,8 @@ function renderProfileView() {
       </div>
       <div class="sync-note">CDC synced at: <span class="mono">${esc(s.fetchedAt || "-")}</span></div>
     </div>
+
+    <div id="edithProfileReportSlot" class="hidden"></div>
 
     <div class="two-col-grid">
       <div class="card section-card">
@@ -499,9 +510,13 @@ function renderProfileView() {
     <div id="codingProfilesSlot"></div>
   `;
 
+  document.getElementById("generateProfileReportBtn").addEventListener("click", () => {
+    generateEdithReport("profile", [s.rollNo], "edithProfileReportSlot", "generateProfileReportBtn");
+  });
   document.getElementById("refreshLiveCdcBtn").addEventListener("click", () => openStudent(s.rollNo, true));
   document.getElementById("refreshCodingBtn").addEventListener("click", () => loadStudentCoding(s.rollNo, true));
   document.getElementById("profileCompareBtn").addEventListener("click", () => addToCompare(s));
+  updateEdithContextLabel();
   renderCodingProfilesSection();
 }
 
@@ -694,6 +709,16 @@ async function renderCompareView(forceRefresh = false) {
 
   document.getElementById("compareSlotStatus").textContent = `${state.compareQueue.length} / 4 selected`;
   document.getElementById("refreshCompareBtn").disabled = state.compareQueue.length < 2;
+  const cmpRepBtn = document.getElementById("generateCompareReportBtn");
+  if (cmpRepBtn) cmpRepBtn.disabled = state.compareQueue.length < 2;
+  if (!state.compareData) {
+    const cmpSlot = document.getElementById("edithCompareReportSlot");
+    if (cmpSlot) {
+      cmpSlot.classList.add("hidden");
+      cmpSlot.innerHTML = "";
+    }
+  }
+  updateEdithContextLabel();
 
   if (state.compareQueue.length < 2) {
     resEl.innerHTML = `
@@ -1031,8 +1056,10 @@ function setupAutocomplete(inputEl, dropdownEl, onSelectStudent) {
       return;
     }
     timer = setTimeout(async () => {
+      const latestQ = inputEl.value.trim();
+      if (!latestQ) return;
       try {
-        const res = await apiJson(`/api/students?q=${encodeURIComponent(q)}&limit=8`);
+        const res = await apiJson(`/api/students?q=${encodeURIComponent(latestQ)}&limit=8`);
         let html = res.items
           .map(
             (s) => `
@@ -1199,21 +1226,102 @@ function init() {
   const mobileListEl = document.getElementById("mobileLeaderboardList");
   if (mobileListEl) mobileListEl.addEventListener("click", handleListClick);
 
-  document.getElementById("directRollBtn").addEventListener("click", () => {
-    const r = document.getElementById("directRollInput").value.trim();
-    if (r) openStudent(r, true);
+  document.getElementById("refreshLeaderboardBtn").addEventListener("click", async () => {
+    const btn = document.getElementById("refreshLeaderboardBtn");
+    btn.disabled = true;
+    btn.textContent = "Refreshing...";
+    try {
+      await Promise.all([loadOverview(), loadLeaderboard()]);
+      showToast("Leaderboard data refreshed.");
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Refresh";
+    }
   });
 
-  document.getElementById("directRollInput").addEventListener("keydown", (e) => {
+  async function runProfileSearch() {
+    const inputEl = document.getElementById("profileSearchInput");
+    const dropdownEl = document.getElementById("profileSearchDropdown");
+    const q = inputEl.value.trim();
+    if (!q) {
+      showToast("Enter a student Roll No. or Name.");
+      return;
+    }
+    dropdownEl.classList.add("hidden");
+    try {
+      const res = await apiJson(`/api/students?q=${encodeURIComponent(q)}&limit=1`);
+      if (res.items && res.items.length > 0) {
+        inputEl.value = "";
+        openStudent(res.items[0].rollNo, false);
+      } else if (/^\d{5,}$/.test(q)) {
+        inputEl.value = "";
+        openStudent(q, true);
+      } else {
+        showToast("No matching student found.");
+      }
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  document.getElementById("profileSearchBtn").addEventListener("click", runProfileSearch);
+  document.getElementById("profileSearchInput").addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
-      const r = e.target.value.trim();
-      if (r) openStudent(r, true);
+      e.preventDefault();
+      runProfileSearch();
+    }
+  });
+
+  document.getElementById("refreshProfilePageBtn").addEventListener("click", async () => {
+    const btn = document.getElementById("refreshProfilePageBtn");
+    btn.disabled = true;
+    btn.textContent = "Refreshing...";
+    try {
+      if (state.selectedRoll) {
+        await openStudent(state.selectedRoll, true, true);
+      } else {
+        await Promise.all([loadOverview(), loadLeaderboard()]);
+        showToast("Student directory refreshed.");
+      }
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Refresh";
+    }
+  });
+
+  document.getElementById("refreshAnalyticsBtn").addEventListener("click", async () => {
+    const btn = document.getElementById("refreshAnalyticsBtn");
+    btn.disabled = true;
+    btn.textContent = "Refreshing...";
+    try {
+      await loadOverview();
+      renderAnalytics();
+      const note = document.getElementById("analyticsUpdatedNote");
+      if (note) {
+        note.textContent = `Last refreshed at ${new Date().toLocaleTimeString()} · ${state.overview.totalStudents} students`;
+      }
+      showToast("Batch analytics refreshed.");
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Refresh";
     }
   });
 
   setupAutocomplete(
     document.getElementById("globalSearchInput"),
     document.getElementById("globalSearchDropdown"),
+    (stu, isLive) => openStudent(stu.rollNo, isLive)
+  );
+
+  setupAutocomplete(
+    document.getElementById("profileSearchInput"),
+    document.getElementById("profileSearchDropdown"),
     (stu, isLive) => openStudent(stu.rollNo, isLive)
   );
 
@@ -1234,10 +1342,16 @@ function init() {
     }
   );
 
+  document.getElementById("generateCompareReportBtn").addEventListener("click", () => {
+    const rolls = state.compareQueue.map((s) => s.rollNo);
+    generateEdithReport("compare", rolls, "edithCompareReportSlot", "generateCompareReportBtn");
+  });
   document.getElementById("refreshCompareBtn").addEventListener("click", () => renderCompareView(true));
   document.getElementById("clearCompareBtn").addEventListener("click", clearCompare);
   document.getElementById("trayClearBtn").addEventListener("click", clearCompare);
   document.getElementById("trayGoBtn").addEventListener("click", () => switchTab("compare"));
+
+  initEdith();
 
   document.addEventListener("click", (e) => {
     const rem = e.target.closest("[data-remove-compare]");
@@ -1247,7 +1361,307 @@ function init() {
   });
 
   updateFloatingTray();
+  updateEdithContextLabel();
   loadOverview().then(loadLeaderboard);
+}
+
+/* EDITH AI Assistant & On-Demand Report Generator */
+function renderMarkdown(md) {
+  const raw = String(md || "");
+  const lines = raw.replace(/\r\n/g, "\n").split("\n");
+  let html = "";
+  let inUl = false;
+  let inOl = false;
+  let tableRows = [];
+
+  const formatInline = (text) => {
+    let safe = esc(text);
+    safe = safe.replace(/&lt;br\s*\/?&gt;/gi, "<br>");
+    safe = safe.replace(/`([^`]+)`/g, "<code>$1</code>");
+    safe = safe.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    // Only match italics when * is not surrounded by whitespace (avoids breaking multiplication a * b)
+    safe = safe.replace(/(^|[\s(])\*([^\s*][^*]*?[^\s*])\*(?=[\s).,!?:;]|$)/g, "$1<em>$2</em>");
+    return safe;
+  };
+
+  const closeLists = () => {
+    if (inUl) { html += "</ul>"; inUl = false; }
+    if (inOl) { html += "</ol>"; inOl = false; }
+  };
+
+  const flushTable = () => {
+    if (!tableRows.length) return;
+    const parseRow = (r) => r.replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map((c) => c.replace(/\\\|/g, "|").trim());
+    const header = parseRow(tableRows[0]);
+    let bodyStart = 1;
+    if (tableRows.length > 1 && /^[\s|:-]+$/.test(tableRows[1])) {
+      bodyStart = 2;
+    }
+    html += `<div class="edith-table-wrap"><table><thead><tr>${header.map((c) => `<th>${formatInline(c)}</th>`).join("")}</tr></thead><tbody>`;
+    for (let i = bodyStart; i < tableRows.length; i++) {
+      const cols = parseRow(tableRows[i]);
+      html += `<tr>${cols.map((c) => `<td>${formatInline(c)}</td>`).join("")}</tr>`;
+    }
+    html += "</tbody></table></div>";
+    tableRows = [];
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^\|.*\|$/.test(trimmed)) {
+      closeLists();
+      tableRows.push(trimmed);
+      continue;
+    }
+    flushTable();
+
+    if (!trimmed) {
+      closeLists();
+      continue;
+    }
+    if (/^[-*_]{3,}$/.test(trimmed)) {
+      closeLists();
+      html += "<hr>";
+      continue;
+    }
+    const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (hMatch) {
+      closeLists();
+      const lvl = Math.min(4, Math.max(2, hMatch[1].length + 1));
+      html += `<h${lvl}>${formatInline(hMatch[2])}</h${lvl}>`;
+      continue;
+    }
+    const ulMatch = trimmed.match(/^[-*•]\s+(.+)$/);
+    if (ulMatch) {
+      if (inOl) { html += "</ol>"; inOl = false; }
+      if (!inUl) { html += "<ul>"; inUl = true; }
+      html += `<li>${formatInline(ulMatch[1])}</li>`;
+      continue;
+    }
+    const olMatch = trimmed.match(/^\d+[.)]\s+(.+)$/);
+    if (olMatch) {
+      if (inUl) { html += "</ul>"; inUl = false; }
+      if (!inOl) { html += "<ol>"; inOl = true; }
+      html += `<li>${formatInline(olMatch[1])}</li>`;
+      continue;
+    }
+    closeLists();
+    html += `<p>${formatInline(trimmed)}</p>`;
+  }
+  flushTable();
+  closeLists();
+  return html || `<p>${esc(raw)}</p>`;
+}
+
+function getCurrentEdithContext() {
+  if (state.tab === "profile" && state.selectedStudent) {
+    return {
+      contextType: "profile",
+      rolls: [state.selectedStudent.rollNo],
+      label: `Viewing: ${state.selectedStudent.name} (${state.selectedStudent.rollNo})`,
+    };
+  }
+  if (state.tab === "compare" && state.compareQueue.length > 0) {
+    return {
+      contextType: "compare",
+      rolls: state.compareQueue.map((s) => s.rollNo),
+      label: `Comparing ${state.compareQueue.length} student${state.compareQueue.length > 1 ? "s" : ""}`,
+    };
+  }
+  return {
+    contextType: state.tab,
+    rolls: state.selectedRoll ? [state.selectedRoll] : [],
+    label: "Batch 2028 · CDC AI Mentor",
+  };
+}
+
+function updateEdithContextLabel() {
+  const el = document.getElementById("edithContextLabel");
+  if (!el) return;
+  el.textContent = getCurrentEdithContext().label;
+}
+
+async function generateEdithReport(mode, rolls, slotId, btnId) {
+  const slot = document.getElementById(slotId);
+  const btn = document.getElementById(btnId);
+  if (!slot) return;
+
+  slot.classList.remove("hidden");
+  slot.innerHTML = `
+    <div class="card edith-report-card">
+      <div class="edith-report-head">
+        <div class="edith-report-title">
+          <div class="edith-avatar">E</div>
+          <div>
+            <strong>EDITH Performance Report</strong>
+            <div class="muted">Analyzing CDC scorecard, coding profiles &amp; priority action plan...</div>
+          </div>
+        </div>
+      </div>
+      <p class="muted">Generating report on demand...</p>
+    </div>
+  `;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Generating...";
+  }
+
+  try {
+    const data = await apiJson("/api/edith/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode, rolls }),
+    });
+    const rawReport = data.report || "";
+    slot.innerHTML = `
+      <div class="card edith-report-card">
+        <div class="edith-report-head">
+          <div class="edith-report-title">
+            <div class="edith-avatar">E</div>
+            <div>
+              <strong>EDITH ${mode === "compare" ? "Comparison" : "Personal"} Improvement Report</strong>
+              <div class="muted">Model: <span class="mono">${esc(data.model || "gemini")}</span> · Generated at <span class="mono">${esc(data.generatedAt || "")}</span></div>
+            </div>
+          </div>
+          <div class="row-actions">
+            <button class="btn btn-secondary btn-sm" type="button" data-copy-edith-report="1">Copy Report</button>
+            <button class="btn btn-secondary btn-sm" type="button" data-close-edith-report="${esc(slotId)}">Close</button>
+          </div>
+        </div>
+        <div class="edith-markdown">${renderMarkdown(rawReport)}</div>
+      </div>
+    `;
+    const copyBtn = slot.querySelector("[data-copy-edith-report]");
+    if (copyBtn) {
+      copyBtn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(rawReport);
+          showToast("EDITH report copied to clipboard.");
+        } catch (_) {
+          showToast("Could not copy to clipboard.");
+        }
+      });
+    }
+    const closeBtn = slot.querySelector("[data-close-edith-report]");
+    if (closeBtn) {
+      closeBtn.addEventListener("click", () => {
+        slot.classList.add("hidden");
+        slot.innerHTML = "";
+      });
+    }
+  } catch (err) {
+    slot.innerHTML = `
+      <div class="card edith-report-card">
+        <div class="edith-report-head">
+          <div class="edith-report-title">
+            <div class="edith-avatar">E</div>
+            <div><strong>EDITH Report Unavailable</strong></div>
+          </div>
+          <button class="btn btn-secondary btn-sm" type="button" data-close-edith-report="${esc(slotId)}">Close</button>
+        </div>
+        <div class="edith-error-box">${esc(err.message)}</div>
+      </div>
+    `;
+    const closeBtn = slot.querySelector("[data-close-edith-report]");
+    if (closeBtn) {
+      closeBtn.addEventListener("click", () => {
+        slot.classList.add("hidden");
+        slot.innerHTML = "";
+      });
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = mode === "compare" ? state.compareQueue.length < 2 : false;
+      btn.textContent = "Generate Report";
+    }
+  }
+}
+
+function appendEdithMessage(role, contentHtml) {
+  const box = document.getElementById("edithMessages");
+  const div = document.createElement("div");
+  div.className = `edith-msg ${role === "user" ? "edith-msg-user" : "edith-msg-model"}`;
+  div.innerHTML = `<div class="edith-msg-body ${role === "model" ? "edith-markdown" : ""}">${contentHtml}</div>`;
+  box.appendChild(div);
+  box.scrollTop = box.scrollHeight;
+  return div;
+}
+
+async function sendEdithMessage(text) {
+  const clean = (text || "").trim();
+  if (!clean) return;
+  const inputEl = document.getElementById("edithInput");
+  const sendBtn = document.getElementById("edithSendBtn");
+
+  appendEdithMessage("user", esc(clean));
+  const pendingEl = appendEdithMessage("model", `<span class="muted">EDITH is thinking...</span>`);
+  inputEl.value = "";
+  inputEl.disabled = true;
+  sendBtn.disabled = true;
+
+  const ctx = getCurrentEdithContext();
+  try {
+    const data = await apiJson("/api/edith/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: clean,
+        history: state.edithHistory,
+        contextType: ctx.contextType,
+        rolls: ctx.rolls,
+      }),
+    });
+    const reply = data.reply || "";
+    pendingEl.innerHTML = `<div class="edith-msg-body edith-markdown">${renderMarkdown(reply)}</div>`;
+    state.edithHistory.push({ role: "user", text: clean });
+    state.edithHistory.push({ role: "model", text: reply });
+  } catch (err) {
+    pendingEl.innerHTML = `<div class="edith-error-box">${esc(err.message)}</div>`;
+  } finally {
+    inputEl.disabled = false;
+    sendBtn.disabled = false;
+    inputEl.focus();
+  }
+}
+
+function initEdith() {
+  const fab = document.getElementById("edithFab");
+  const drawer = document.getElementById("edithDrawer");
+  const closeBtn = document.getElementById("edithCloseBtn");
+  const clearBtn = document.getElementById("edithClearBtn");
+  const form = document.getElementById("edithForm");
+
+  fab.addEventListener("click", () => {
+    updateEdithContextLabel();
+    drawer.classList.remove("hidden");
+    fab.classList.add("hidden");
+    document.getElementById("edithInput").focus();
+  });
+
+  closeBtn.addEventListener("click", () => {
+    drawer.classList.add("hidden");
+    fab.classList.remove("hidden");
+  });
+
+  clearBtn.addEventListener("click", () => {
+    state.edithHistory = [];
+    document.getElementById("edithMessages").innerHTML = `
+      <div class="edith-msg edith-msg-model">
+        <div class="edith-msg-body">Chat cleared. Ask <strong>EDITH</strong> any question about student data, CDC scores, or what parameters to improve.</div>
+      </div>
+    `;
+  });
+
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    sendEdithMessage(document.getElementById("edithInput").value);
+  });
+
+  document.querySelectorAll("[data-edith-prompt]").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      sendEdithMessage(chip.getAttribute("data-edith-prompt"));
+    });
+  });
 }
 
 init();

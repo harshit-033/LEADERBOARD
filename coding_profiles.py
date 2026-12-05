@@ -242,6 +242,7 @@ def fetch_leetcode(handle: str) -> dict[str, Any]:
 
     active_days = 0
     max_streak = 0
+    active_dates_90: list[str] = []
     raw_cal = user.get("submissionCalendar")
     if raw_cal:
         try:
@@ -253,6 +254,8 @@ def fetch_leetcode(handle: str) -> dict[str, Any]:
             })
             active_days = len(dates)
             max_streak = _compute_streak(dates)
+            cutoff_90 = datetime.datetime.now(datetime.timezone.utc).date() - datetime.timedelta(days=90)
+            active_dates_90 = [d.isoformat() for d in dates if d >= cutoff_90]
         except Exception:
             pass
 
@@ -266,6 +269,7 @@ def fetch_leetcode(handle: str) -> dict[str, Any]:
         "medium": counts["Medium"],
         "hard": counts["Hard"],
         "activeDays": active_days,
+        "activeDates90": active_dates_90,
         "maxStreak": max_streak,
         "profileRanking": (user.get("profile") or {}).get("ranking"),
         "contestRating": round(contest["rating"]) if contest.get("rating") is not None else None,
@@ -323,9 +327,12 @@ def fetch_codeforces(handle: str) -> dict[str, Any]:
             solved_problems[key] = prob
 
     sorted_cf_dates = sorted(all_sub_dates)
-    cutoff_365 = datetime.datetime.now(datetime.timezone.utc).date() - datetime.timedelta(days=365)
+    today_utc = datetime.datetime.now(datetime.timezone.utc).date()
+    cutoff_365 = today_utc - datetime.timedelta(days=365)
+    cutoff_90 = today_utc - datetime.timedelta(days=90)
     active_days_total = len(sorted_cf_dates)
     active_days_365 = sum(1 for d in sorted_cf_dates if d >= cutoff_365)
+    active_dates_90 = [d.isoformat() for d in sorted_cf_dates if d >= cutoff_90]
     max_streak = _compute_streak(sorted_cf_dates)
 
     rating_buckets = {
@@ -378,6 +385,7 @@ def fetch_codeforces(handle: str) -> dict[str, Any]:
         "totalSolved": len(solved_problems),
         "activeDays": active_days_total,
         "activeDays365": active_days_365,
+        "activeDates90": active_dates_90,
         "maxStreak": max_streak,
         "ratingBuckets": rating_buckets,
         "divisionBuckets": division_buckets,
@@ -460,6 +468,7 @@ def fetch_codechef(handle: str) -> dict[str, Any]:
 
     active_days = 0
     max_streak = 0
+    active_dates_90: list[str] = []
     m_heat = re.search(r'var\s+userDailySubmissionsStats\s*=\s*(\[.*?\]);', html, re.S)
     if m_heat:
         try:
@@ -473,6 +482,8 @@ def fetch_codechef(handle: str) -> dict[str, Any]:
             sorted_cc = sorted(cc_dates)
             active_days = len(sorted_cc)
             max_streak = _compute_streak(sorted_cc)
+            cutoff_90 = datetime.datetime.now(datetime.timezone.utc).date() - datetime.timedelta(days=90)
+            active_dates_90 = [d.isoformat() for d in sorted_cc if d >= cutoff_90]
         except Exception:
             pass
 
@@ -565,6 +576,7 @@ def fetch_codechef(handle: str) -> dict[str, Any]:
         "contestsAttended": contests_attended,
         "totalSolved": total_solved,
         "activeDays": active_days,
+        "activeDates90": active_dates_90,
         "maxStreak": max_streak,
         "analyzedSolvedCount": len(solved_codes),
         "ratingBuckets": rating_buckets,
@@ -623,7 +635,10 @@ async def get_student_coding_profiles(
             and (cached_plat.get("data") or {}).get("status") != "error"
             and (
                 (cached_plat.get("data") or {}).get("status") != "ok"
-                or "activeDays" in (cached_plat.get("data") or {})
+                or (
+                    "activeDays" in (cached_plat.get("data") or {})
+                    and "activeDates90" in (cached_plat.get("data") or {})
+                )
             )
         ):
             results[plat] = cached_plat["data"]

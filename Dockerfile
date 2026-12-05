@@ -19,7 +19,7 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
-COPY server.py cdc_live.py coding_profiles.py ./
+COPY server.py cdc_live.py coding_profiles.py edith_ai.py ./
 COPY static ./static
 COPY data_seed ./data_seed
 

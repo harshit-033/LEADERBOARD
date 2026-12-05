@@ -95,7 +95,10 @@
             </label>
           </div>
           <div class="field-group btn-align">
-            <button id="resetFiltersBtn" class="btn btn-secondary" type="button">Reset</button>
+            <div class="btn-group-inline">
+              <button id="resetFiltersBtn" class="btn btn-secondary" type="button">Reset</button>
+              <button id="refreshLeaderboardBtn" class="btn btn-primary" type="button">Refresh</button>
+            </div>
           </div>
         </div>
       </div>
@@ -138,13 +141,34 @@
 
     <!-- TAB 2: STUDENT PROFILE -->
     <section id="tab-profile" class="tab-panel">
+      <div class="card profile-search-card">
+        <div class="profile-search-row">
+          <div class="profile-search-wrap">
+            <div class="search-input-box">
+              <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <circle cx="11" cy="11" r="8"></circle>
+                <path d="m21 21-4.3-4.3"></path>
+              </svg>
+              <input
+                type="search"
+                id="profileSearchInput"
+                placeholder="Search any student profile by Roll No. or Name..."
+                autocomplete="off"
+                aria-label="Search student profile by Roll No. or Name"
+              >
+            </div>
+            <div id="profileSearchDropdown" class="autocomplete-dropdown hidden"></div>
+          </div>
+          <div class="profile-search-btns">
+            <button id="profileSearchBtn" class="btn btn-primary" type="button">Search</button>
+            <button id="refreshProfilePageBtn" class="btn btn-secondary" type="button">Refresh</button>
+          </div>
+        </div>
+      </div>
+
       <div id="profileEmptyState" class="card empty-state">
         <h2>Lookup Any Student Scorecard &amp; Coding Profiles</h2>
-        <p>Search by Roll No. or Name above, or select a student from the Leaderboard to inspect their live CDC scorecard and real-time LeetCode, Codeforces, and CodeChef analytics.</p>
-        <div class="quick-lookup-row">
-          <input type="text" id="directRollInput" placeholder="Enter Roll No. (e.g. 2401920130209)" autocomplete="off">
-          <button id="directRollBtn" class="btn btn-primary" type="button">Fetch Live from CDC</button>
-        </div>
+        <p>Enter any student's <strong>Roll No. or Name</strong> in the search box above (or click any student from the Leaderboard) to view their live CDC scorecard and real-time LeetCode, Codeforces, and CodeChef analytics.</p>
       </div>
 
       <div id="profileContent" class="hidden"></div>
@@ -159,6 +183,7 @@
             <p class="muted">Compare <strong>2 to 4 students</strong> side-by-side across CDC scorecard metrics, LeetCode, Codeforces, and CodeChef stats.</p>
           </div>
           <div class="compare-actions">
+            <button id="generateCompareReportBtn" class="btn btn-edith" type="button" disabled>Generate Report</button>
             <button id="refreshCompareBtn" class="btn btn-primary" type="button" disabled>Refresh All Live</button>
             <button id="clearCompareBtn" class="btn btn-secondary" type="button">Clear All</button>
           </div>
@@ -180,11 +205,23 @@
         <div id="compareChips" class="compare-chips"></div>
       </div>
 
+      <div id="edithCompareReportSlot" class="hidden"></div>
       <div id="compareResults"></div>
     </section>
 
     <!-- TAB 4: BATCH ANALYTICS -->
     <section id="tab-analytics" class="tab-panel">
+      <div class="card analytics-header-card">
+        <div class="compare-header-row" style="margin-bottom:0">
+          <div>
+            <h2>Batch Analytics &amp; Branch Summary</h2>
+            <p id="analyticsUpdatedNote" class="muted">Aggregated across all cached &amp; live-synced CDC student records.</p>
+          </div>
+          <div class="compare-actions">
+            <button id="refreshAnalyticsBtn" class="btn btn-primary" type="button">Refresh</button>
+          </div>
+        </div>
+      </div>
       <div id="analyticsContent" class="analytics-stack">
         <div class="card empty-state"><p>Loading batch analytics...</p></div>
       </div>
@@ -204,6 +241,51 @@
       </div>
     </div>
   </div>
+
+  <!-- EDITH AI Floating Button & Drawer -->
+  <button id="edithFab" class="edith-fab" type="button" aria-label="Open EDITH AI Assistant">
+    <span class="edith-fab-dot"></span>
+    <span>Ask EDITH</span>
+  </button>
+
+  <aside id="edithDrawer" class="edith-drawer hidden" aria-label="EDITH AI Assistant">
+    <div class="edith-drawer-header">
+      <div class="edith-title-wrap">
+        <div class="edith-avatar">E</div>
+        <div>
+          <h3>EDITH</h3>
+          <p id="edithContextLabel">Batch 2028 · CDC AI Mentor</p>
+        </div>
+      </div>
+      <div class="edith-head-btns">
+        <button id="edithClearBtn" class="btn btn-secondary btn-sm" type="button">Clear</button>
+        <button id="edithCloseBtn" class="btn btn-secondary btn-sm" type="button" aria-label="Close EDITH">Close</button>
+      </div>
+    </div>
+
+    <div class="edith-quick-prompts">
+      <button class="edith-prompt-chip" type="button" data-edith-prompt="What parameters do I need to improve most based on my current view?">What to improve most?</button>
+      <button class="edith-prompt-chip" type="button" data-edith-prompt="Explain how CDC Coding Rank and Attendance Status are calculated and what points to target.">CDC score guide</button>
+      <button class="edith-prompt-chip" type="button" data-edith-prompt="Which coding platforms, question difficulties, and rating ranges should be focused on next?">Platform &amp; question focus</button>
+    </div>
+
+    <div id="edithMessages" class="edith-messages">
+      <div class="edith-msg edith-msg-model">
+        <div class="edith-msg-body">Hi, I'm <strong>EDITH</strong>. Ask me anything about CDC scores, Coding Rank, Attendance thresholds, or which coding platforms &amp; problem difficulties to focus on.</div>
+      </div>
+    </div>
+
+    <form id="edithForm" class="edith-input-bar">
+      <input
+        type="text"
+        id="edithInput"
+        placeholder="Ask EDITH about a student, rank, or improvement plan..."
+        autocomplete="off"
+        required
+      >
+      <button id="edithSendBtn" class="btn btn-edith" type="submit">Send</button>
+    </form>
+  </aside>
 
   <script src="/static/app.js"></script>
 </body>

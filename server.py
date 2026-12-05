@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import threading
 import time
@@ -21,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from cdc_live import CDCLiveClient, resolve_chromium_executable
 from coding_profiles import get_student_coding_profiles
+from edith_ai import generate_edith_report, run_edith_chat
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.getenv("CDC_DATA_DIR") or (BASE_DIR / "data"))
@@ -267,6 +269,23 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 class CompareRequest(BaseModel):
     rolls: list[str] = Field(..., min_length=2, max_length=4)
     refresh: bool = False
+
+
+class EdithChatTurn(BaseModel):
+    role: str
+    text: str
+
+
+class EdithChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=2000)
+    history: list[EdithChatTurn] = Field(default_factory=list)
+    contextType: str = "leaderboard"
+    rolls: list[str] = Field(default_factory=list)
+
+
+class EdithReportRequest(BaseModel):
+    mode: str = Field(..., pattern="^(profile|compare)$")
+    rolls: list[str] = Field(..., min_length=1, max_length=4)
 
 
 @app.get("/")
@@ -531,3 +550,106 @@ async def compare_students(request: Request, req: CompareRequest) -> dict[str, A
         items.append({"student": stu, "coding": coding})
 
     return {"count": len(items), "items": items}
+
+
+async def _resolve_edith_context(
+    rolls: list[str],
+    query_text: str = "",
+) -> tuple[list[tuple[dict[str, Any], dict[str, Any] | None]], dict[str, Any]]:
+    records, by_roll, meta = _build_enriched_roster()
+
+    target_rolls: list[str] = []
+    for r in rolls:
+        cr = str(r).strip()
+        if cr and cr in by_roll and cr not in target_rolls:
+            target_rolls.append(cr)
+
+    if query_text:
+        for m in re.findall(r"\b\d{10,15}\b", query_text):
+            if m in by_roll and m not in target_rolls:
+                target_rolls.append(m)
+        q_lower = query_text.lower()
+        if len(target_rolls) < 4:
+            for r in records:
+                nm = (r.get("name") or "").strip().lower()
+                if len(nm) >= 5 and nm in q_lower and r["rollNo"] not in target_rolls:
+                    target_rolls.append(r["rollNo"])
+                    if len(target_rolls) >= 4:
+                        break
+
+    target_rolls = target_rolls[:4]
+    coding_results = await asyncio.gather(*[
+        get_student_coding_profiles(r, _cdc_store[r]["student"], refresh=False)
+        for r in target_rolls
+        if r in _cdc_store
+    ])
+    students_ctx = [
+        (by_roll[r], coding)
+        for r, coding in zip(target_rolls, coding_results)
+    ]
+
+    avg_scores = [r["assessmentsAvgNum"] for r in records if r["assessmentsAvgNum"] is not None]
+    cp_scores = [r["cpScoreNum"] for r in records if r["cpScoreNum"] is not None]
+    batch_summary = {
+        **meta,
+        "overallAvgAssessment": round(sum(avg_scores) / len(avg_scores), 2) if avg_scores else None,
+        "overallAvgCpScore": round(sum(cp_scores) / len(cp_scores), 2) if cp_scores else None,
+        "top5": [
+            {
+                "rollNo": r["rollNo"],
+                "name": r["name"],
+                "branch": r["branch"],
+                "codingRank": r["codingRank"],
+                "cpScore": r["cpScore"],
+                "assessmentsAvg": r["assessmentsAvg"],
+            }
+            for r in records[:5]
+        ],
+    }
+    return students_ctx, batch_summary
+
+
+@app.post("/api/edith/chat")
+async def edith_chat(request: Request, req: EdithChatRequest) -> dict[str, Any]:
+    _enforce_live_rate_limit(request, weight=1)
+    students_ctx, batch_summary = await _resolve_edith_context(req.rolls, req.message)
+    history = [{"role": t.role, "text": t.text} for t in req.history]
+    try:
+        return await run_edith_chat(
+            message=req.message,
+            history=history,
+            context_type=req.contextType,
+            students_context=students_ctx,
+            batch_summary=batch_summary,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/edith/report")
+async def edith_report(request: Request, req: EdithReportRequest) -> dict[str, Any]:
+    _enforce_live_rate_limit(request, weight=1)
+    unique_rolls = [r.strip() for r in req.rolls if r.strip()]
+    if req.mode == "compare" and len(unique_rolls) < 2:
+        raise HTTPException(status_code=400, detail="Select at least 2 students to generate a comparison report.")
+    if req.mode == "profile" and len(unique_rolls) != 1:
+        raise HTTPException(status_code=400, detail="Select 1 student to generate a profile report.")
+
+    students_ctx, batch_summary = await _resolve_edith_context(unique_rolls)
+    if len(students_ctx) != len(unique_rolls):
+        raise HTTPException(status_code=404, detail="One or more selected students were not found.")
+
+    try:
+        res = await generate_edith_report(
+            mode=req.mode,
+            students_context=students_ctx,
+            batch_summary=batch_summary,
+        )
+        return {
+            **res,
+            "mode": req.mode,
+            "rolls": unique_rolls,
+            "generatedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
