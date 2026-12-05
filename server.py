@@ -554,9 +554,39 @@ async def compare_students(request: Request, req: CompareRequest) -> dict[str, A
     return {"count": len(items), "items": items}
 
 
+_STOPWORDS = {
+    "give", "me", "the", "details", "detail", "of", "from", "for", "about", "student",
+    "students", "compare", "comparison", "rank", "ranking", "score", "scores", "improve",
+    "improvement", "what", "how", "with", "and", "in", "is", "are", "cdc", "branch",
+    "please", "show", "tell", "check", "report", "which", "parameters", "parameter",
+    "need", "work", "most", "should", "focus", "on", "platform", "platforms", "guide",
+    "based", "batch", "info", "information", "all", "his", "her", "their", "my", "can",
+    "you", "get", "fetch", "find", "coding", "profile", "profiles", "status", "data",
+}
+
+_BRANCH_ALIASES = {
+    "csh": "CSH",
+    "cseh": "CSH",
+    "cs-h": "CSH",
+    "cse": "CSE",
+    "cs": "CSE",
+    "csai": "CSAI",
+    "cs-ai": "CSAI",
+    "csaiml": "CSAIML",
+    "cs-aiml": "CSAIML",
+    "aiml": "CSAIML",
+    "csds": "CSDS",
+    "cs-ds": "CSDS",
+    "ds": "CSDS",
+    "it": "IT",
+    "ece": "ECE",
+}
+
+
 async def _resolve_edith_context(
     rolls: list[str],
     query_text: str = "",
+    history: list[dict[str, str]] | None = None,
 ) -> tuple[list[tuple[dict[str, Any], dict[str, Any] | None]], dict[str, Any]]:
     records, by_roll, meta = _build_enriched_roster()
 
@@ -566,17 +596,68 @@ async def _resolve_edith_context(
         if cr and cr in by_roll and cr not in target_rolls:
             target_rolls.append(cr)
 
-    if query_text:
-        for m in re.findall(r"\b\d{10,15}\b", query_text):
+    combined_text = query_text or ""
+    if history:
+        recent_user = " ".join(t.get("text", "") for t in history[-4:] if t.get("role") == "user")
+        combined_text = f"{combined_text} {recent_user}".strip()
+
+    if combined_text:
+        for m in re.findall(r"\b\d{10,15}\b", combined_text):
             if m in by_roll and m not in target_rolls:
                 target_rolls.append(m)
-        q_lower = query_text.lower()
-        if len(target_rolls) < 4:
+
+        # Match explicit rank references like "#69" or "rank 69"
+        for rk_str in re.findall(r"(?:#|rank\s*#?)\s*(\d{1,4})\b", combined_text.lower()):
+            rk_num = int(rk_str)
             for r in records:
-                nm = (r.get("name") or "").strip().lower()
-                if len(nm) >= 5 and nm in q_lower and r["rollNo"] not in target_rolls:
+                if r["codingRankNum"] == rk_num and r["rollNo"] not in target_rolls:
                     target_rolls.append(r["rollNo"])
-                    if len(target_rolls) >= 4:
+                    break
+
+        # Score students by full name, partial/first-name token match, and branch hint
+        q_lower = query_text.lower() if query_text else combined_text.lower()
+        raw_tokens = re.findall(r"[a-z0-9-]+", q_lower)
+        mentioned_branches = {_BRANCH_ALIASES[t] for t in raw_tokens if t in _BRANCH_ALIASES}
+        name_tokens = [
+            t for t in raw_tokens
+            if len(t) >= 3 and t not in _STOPWORDS and t not in _BRANCH_ALIASES and not t.isdigit()
+        ]
+
+        if len(target_rolls) < 4 and (name_tokens or len(q_lower) >= 5):
+            scored: list[tuple[int, int, str]] = []
+            for r in records:
+                if r["rollNo"] in target_rolls:
+                    continue
+                nm = (r.get("name") or "").strip().lower()
+                if not nm or nm == "-":
+                    continue
+                nm_words = nm.split()
+                score = 0
+                if len(nm) >= 5 and nm in q_lower:
+                    score += 100
+                for tok in name_tokens:
+                    if tok in nm_words:
+                        score += 30
+                    elif any(w.startswith(tok) for w in nm_words):
+                        score += 15
+                if score > 0 and r.get("branch") in mentioned_branches:
+                    score += 25
+                if score > 0:
+                    rank_tie = r["codingRankNum"] if r["codingRankNum"] is not None else 10**9
+                    scored.append((-score, rank_tie, r["rollNo"]))
+
+            scored.sort()
+            if scored:
+                best_neg_score = scored[0][0]
+                max_fuzzy = 2
+                added_fuzzy = 0
+                for neg_s, _, rno in scored:
+                    if neg_s > best_neg_score + 10:
+                        break
+                    if rno not in target_rolls:
+                        target_rolls.append(rno)
+                        added_fuzzy += 1
+                    if len(target_rolls) >= 4 or added_fuzzy >= max_fuzzy:
                         break
 
     target_rolls = target_rolls[:4]
@@ -592,10 +673,22 @@ async def _resolve_edith_context(
 
     avg_scores = [r["assessmentsAvgNum"] for r in records if r["assessmentsAvgNum"] is not None]
     cp_scores = [r["cpScoreNum"] for r in records if r["cpScoreNum"] is not None]
+    branch_top: dict[str, list[dict[str, Any]]] = {}
+    for r in records:
+        br = r["branch"]
+        lst = branch_top.setdefault(br, [])
+        if len(lst) < 3:
+            lst.append({
+                "rollNo": r["rollNo"],
+                "name": r["name"],
+                "codingRank": r["codingRank"],
+                "cpScore": r["cpScore"],
+            })
     batch_summary = {
         **meta,
         "overallAvgAssessment": round(sum(avg_scores) / len(avg_scores), 2) if avg_scores else None,
         "overallAvgCpScore": round(sum(cp_scores) / len(cp_scores), 2) if cp_scores else None,
+        "branchTop3": branch_top,
         "top5": [
             {
                 "rollNo": r["rollNo"],
@@ -614,8 +707,8 @@ async def _resolve_edith_context(
 @app.post("/api/edith/chat")
 async def edith_chat(request: Request, req: EdithChatRequest) -> dict[str, Any]:
     _enforce_live_rate_limit(request, weight=1)
-    students_ctx, batch_summary = await _resolve_edith_context(req.rolls, req.message)
     history = [{"role": t.role, "text": t.text} for t in req.history]
+    students_ctx, batch_summary = await _resolve_edith_context(req.rolls, req.message, history=history)
     try:
         return await run_edith_chat(
             message=req.message,
