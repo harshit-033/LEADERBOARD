@@ -15,7 +15,7 @@ const state = {
   selectedCoding: null,
   compareQueue: [], // [{ rollNo, name, branch, codingRank }] max 4
   compareData: null,
-  edithHistory: [],
+  doomHistory: [],
   syncPollTimer: null,
   lastSyncRefreshProcessed: 0,
 };
@@ -124,7 +124,7 @@ function switchTab(tabName, skipCompareRender = false) {
   } else if (tabName === "analytics" && state.overview) {
     renderAnalytics();
   }
-  updateEdithContextLabel();
+  updateDoomContextLabel();
   syncUrlHash();
 }
 
@@ -488,7 +488,10 @@ function renderProfileView() {
         </div>
       </div>
       <div class="hero-actions">
-        <button class="btn btn-edith" type="button" id="generateProfileReportBtn">Generate Report</button>
+        <button class="btn btn-doom" type="button" id="generateProfileReportBtn">
+          <img class="btn-mascot-icon" src="/static/doom_doom_mascot.png" alt="" aria-hidden="true">
+          <span>Generate Report</span>
+        </button>
         <button class="btn btn-primary" type="button" id="refreshLiveCdcBtn">Refresh Live from CDC</button>
         <button class="btn btn-secondary" type="button" id="refreshCodingBtn">Refresh Coding Profiles</button>
         <button class="btn ${inCmp ? "btn-primary" : "btn-outline-brand"}" type="button" id="profileCompareBtn">
@@ -498,7 +501,7 @@ function renderProfileView() {
       <div class="sync-note">CDC synced at: <span class="mono">${esc(s.fetchedAt || "-")}</span></div>
     </div>
 
-    <div id="edithProfileReportSlot" class="hidden"></div>
+    <div id="doomProfileReportSlot" class="hidden"></div>
 
     <div class="two-col-grid">
       <div class="card section-card">
@@ -537,12 +540,12 @@ function renderProfileView() {
   `;
 
   document.getElementById("generateProfileReportBtn").addEventListener("click", () => {
-    generateEdithReport("profile", [s.rollNo], "edithProfileReportSlot", "generateProfileReportBtn");
+    generateDoomReport("profile", [s.rollNo], "doomProfileReportSlot", "generateProfileReportBtn");
   });
   document.getElementById("refreshLiveCdcBtn").addEventListener("click", () => openStudent(s.rollNo, true));
   document.getElementById("refreshCodingBtn").addEventListener("click", () => loadStudentCoding(s.rollNo, true));
   document.getElementById("profileCompareBtn").addEventListener("click", () => addToCompare(s));
-  updateEdithContextLabel();
+  updateDoomContextLabel();
   renderCodingProfilesSection();
 }
 
@@ -738,13 +741,13 @@ async function renderCompareView(forceRefresh = false) {
   const cmpRepBtn = document.getElementById("generateCompareReportBtn");
   if (cmpRepBtn) cmpRepBtn.disabled = state.compareQueue.length < 2;
   if (!state.compareData) {
-    const cmpSlot = document.getElementById("edithCompareReportSlot");
+    const cmpSlot = document.getElementById("doomCompareReportSlot");
     if (cmpSlot) {
       cmpSlot.classList.add("hidden");
       cmpSlot.innerHTML = "";
     }
   }
-  updateEdithContextLabel();
+  updateDoomContextLabel();
 
   if (state.compareQueue.length < 2) {
     resEl.innerHTML = `
@@ -1372,14 +1375,14 @@ function init() {
 
   document.getElementById("generateCompareReportBtn").addEventListener("click", () => {
     const rolls = state.compareQueue.map((s) => s.rollNo);
-    generateEdithReport("compare", rolls, "edithCompareReportSlot", "generateCompareReportBtn");
+    generateDoomReport("compare", rolls, "doomCompareReportSlot", "generateCompareReportBtn");
   });
   document.getElementById("refreshCompareBtn").addEventListener("click", () => renderCompareView(true));
   document.getElementById("clearCompareBtn").addEventListener("click", clearCompare);
   document.getElementById("trayClearBtn").addEventListener("click", clearCompare);
   document.getElementById("trayGoBtn").addEventListener("click", () => switchTab("compare"));
 
-  initEdith();
+  initDoom();
 
   document.addEventListener("click", (e) => {
     const rem = e.target.closest("[data-remove-compare]");
@@ -1389,7 +1392,7 @@ function init() {
   });
 
   updateFloatingTray();
-  updateEdithContextLabel();
+  updateDoomContextLabel();
   restoreFromHashAndSync();
 }
 
@@ -1501,7 +1504,7 @@ async function restoreFromHashAndSync() {
   startLiveCdcSync(false);
 }
 
-/* EDITH AI Assistant & On-Demand Report Generator */
+/* DOOM-DOOM AI Assistant & On-Demand Report Generator */
 function renderMarkdown(md) {
   const raw = String(md || "");
   const lines = raw.replace(/\r\n/g, "\n").split("\n");
@@ -1533,7 +1536,7 @@ function renderMarkdown(md) {
     if (tableRows.length > 1 && /^[\s|:-]+$/.test(tableRows[1])) {
       bodyStart = 2;
     }
-    html += `<div class="edith-table-wrap"><table><thead><tr>${header.map((c) => `<th>${formatInline(c)}</th>`).join("")}</tr></thead><tbody>`;
+    html += `<div class="doom-table-wrap"><table><thead><tr>${header.map((c) => `<th>${formatInline(c)}</th>`).join("")}</tr></thead><tbody>`;
     for (let i = bodyStart; i < tableRows.length; i++) {
       const cols = parseRow(tableRows[i]);
       html += `<tr>${cols.map((c) => `<td>${formatInline(c)}</td>`).join("")}</tr>`;
@@ -1589,7 +1592,7 @@ function renderMarkdown(md) {
   return html || `<p>${esc(raw)}</p>`;
 }
 
-function getCurrentEdithContext() {
+function getCurrentDoomContext() {
   if (state.tab === "profile" && state.selectedStudent) {
     return {
       contextType: "profile",
@@ -1611,25 +1614,27 @@ function getCurrentEdithContext() {
   };
 }
 
-function updateEdithContextLabel() {
-  const el = document.getElementById("edithContextLabel");
+function updateDoomContextLabel() {
+  const el = document.getElementById("doomContextLabel");
   if (!el) return;
-  el.textContent = getCurrentEdithContext().label;
+  el.textContent = getCurrentDoomContext().label;
 }
 
-async function generateEdithReport(mode, rolls, slotId, btnId) {
+const DOOM_REPORT_BTN_HTML = `<img class="btn-mascot-icon" src="/static/doom_doom_mascot.png" alt="" aria-hidden="true"><span>Generate Report</span>`;
+
+async function generateDoomReport(mode, rolls, slotId, btnId) {
   const slot = document.getElementById(slotId);
   const btn = document.getElementById(btnId);
   if (!slot) return;
 
   slot.classList.remove("hidden");
   slot.innerHTML = `
-    <div class="card edith-report-card">
-      <div class="edith-report-head">
-        <div class="edith-report-title">
-          <div class="edith-avatar">E</div>
+    <div class="card doom-report-card">
+      <div class="doom-report-head">
+        <div class="doom-report-title">
+          <div class="doom-avatar"><img class="doom-avatar-img is-animated" src="/static/doom_doom_mascot.png" alt="DOOM-DOOM"></div>
           <div>
-            <strong>EDITH Performance Report</strong>
+            <strong>DOOM-DOOM Performance Report</strong>
             <div class="muted">Analyzing CDC scorecard, coding profiles &amp; priority action plan...</div>
           </div>
         </div>
@@ -1643,42 +1648,42 @@ async function generateEdithReport(mode, rolls, slotId, btnId) {
   }
 
   try {
-    const data = await apiJson("/api/edith/report", {
+    const data = await apiJson("/api/doom/report", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ mode, rolls }),
     });
     const rawReport = data.report || "";
     slot.innerHTML = `
-      <div class="card edith-report-card">
-        <div class="edith-report-head">
-          <div class="edith-report-title">
-            <div class="edith-avatar">E</div>
+      <div class="card doom-report-card">
+        <div class="doom-report-head">
+          <div class="doom-report-title">
+            <div class="doom-avatar"><img class="doom-avatar-img" src="/static/doom_doom_mascot.png" alt="DOOM-DOOM"></div>
             <div>
-              <strong>EDITH ${mode === "compare" ? "Comparison" : "Personal"} Improvement Report</strong>
+              <strong>DOOM-DOOM ${mode === "compare" ? "Comparison" : "Personal"} Improvement Report</strong>
               <div class="muted">Model: <span class="mono">${esc(data.model || "gemini")}</span> · Generated at <span class="mono">${esc(data.generatedAt || "")}</span></div>
             </div>
           </div>
           <div class="row-actions">
-            <button class="btn btn-secondary btn-sm" type="button" data-copy-edith-report="1">Copy Report</button>
-            <button class="btn btn-secondary btn-sm" type="button" data-close-edith-report="${esc(slotId)}">Close</button>
+            <button class="btn btn-secondary btn-sm" type="button" data-copy-doom-report="1">Copy Report</button>
+            <button class="btn btn-secondary btn-sm" type="button" data-close-doom-report="${esc(slotId)}">Close</button>
           </div>
         </div>
-        <div class="edith-markdown">${renderMarkdown(rawReport)}</div>
+        <div class="doom-markdown">${renderMarkdown(rawReport)}</div>
       </div>
     `;
-    const copyBtn = slot.querySelector("[data-copy-edith-report]");
+    const copyBtn = slot.querySelector("[data-copy-doom-report]");
     if (copyBtn) {
       copyBtn.addEventListener("click", async () => {
         try {
           await navigator.clipboard.writeText(rawReport);
-          showToast("EDITH report copied to clipboard.");
+          showToast("DOOM-DOOM report copied to clipboard.");
         } catch (_) {
           showToast("Could not copy to clipboard.");
         }
       });
     }
-    const closeBtn = slot.querySelector("[data-close-edith-report]");
+    const closeBtn = slot.querySelector("[data-close-doom-report]");
     if (closeBtn) {
       closeBtn.addEventListener("click", () => {
         slot.classList.add("hidden");
@@ -1687,18 +1692,18 @@ async function generateEdithReport(mode, rolls, slotId, btnId) {
     }
   } catch (err) {
     slot.innerHTML = `
-      <div class="card edith-report-card">
-        <div class="edith-report-head">
-          <div class="edith-report-title">
-            <div class="edith-avatar">E</div>
-            <div><strong>EDITH Report Unavailable</strong></div>
+      <div class="card doom-report-card">
+        <div class="doom-report-head">
+          <div class="doom-report-title">
+            <div class="doom-avatar"><img class="doom-avatar-img" src="/static/doom_doom_mascot.png" alt="DOOM-DOOM"></div>
+            <div><strong>DOOM-DOOM Report Unavailable</strong></div>
           </div>
-          <button class="btn btn-secondary btn-sm" type="button" data-close-edith-report="${esc(slotId)}">Close</button>
+          <button class="btn btn-secondary btn-sm" type="button" data-close-doom-report="${esc(slotId)}">Close</button>
         </div>
-        <div class="edith-error-box">${esc(err.message)}</div>
+        <div class="doom-error-box">${esc(err.message)}</div>
       </div>
     `;
-    const closeBtn = slot.querySelector("[data-close-edith-report]");
+    const closeBtn = slot.querySelector("[data-close-doom-report]");
     if (closeBtn) {
       closeBtn.addEventListener("click", () => {
         slot.classList.add("hidden");
@@ -1708,51 +1713,54 @@ async function generateEdithReport(mode, rolls, slotId, btnId) {
   } finally {
     if (btn) {
       btn.disabled = mode === "compare" ? state.compareQueue.length < 2 : false;
-      btn.textContent = "Generate Report";
+      btn.innerHTML = DOOM_REPORT_BTN_HTML;
     }
   }
 }
 
-function appendEdithMessage(role, contentHtml) {
-  const box = document.getElementById("edithMessages");
+function appendDoomMessage(role, contentHtml) {
+  const box = document.getElementById("doomMessages");
   const div = document.createElement("div");
-  div.className = `edith-msg ${role === "user" ? "edith-msg-user" : "edith-msg-model"}`;
-  div.innerHTML = `<div class="edith-msg-body ${role === "model" ? "edith-markdown" : ""}">${contentHtml}</div>`;
+  div.className = `doom-msg ${role === "user" ? "doom-msg-user" : "doom-msg-model"}`;
+  div.innerHTML = `<div class="doom-msg-body ${role === "model" ? "doom-markdown" : ""}">${contentHtml}</div>`;
   box.appendChild(div);
   box.scrollTop = box.scrollHeight;
   return div;
 }
 
-async function sendEdithMessage(text) {
+async function sendDoomMessage(text) {
   const clean = (text || "").trim();
   if (!clean) return;
-  const inputEl = document.getElementById("edithInput");
-  const sendBtn = document.getElementById("edithSendBtn");
+  const inputEl = document.getElementById("doomInput");
+  const sendBtn = document.getElementById("doomSendBtn");
 
-  appendEdithMessage("user", esc(clean));
-  const pendingEl = appendEdithMessage("model", `<span class="muted">EDITH is thinking...</span>`);
+  appendDoomMessage("user", esc(clean));
+  const pendingEl = appendDoomMessage(
+    "model",
+    `<span class="doom-thinking-row"><img class="doom-thinking-icon" src="/static/doom_doom_mascot.png" alt="" aria-hidden="true"><span class="muted">DOOM-DOOM is analyzing...</span></span>`
+  );
   inputEl.value = "";
   inputEl.disabled = true;
   sendBtn.disabled = true;
 
-  const ctx = getCurrentEdithContext();
+  const ctx = getCurrentDoomContext();
   try {
-    const data = await apiJson("/api/edith/chat", {
+    const data = await apiJson("/api/doom/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         message: clean,
-        history: state.edithHistory,
+        history: state.doomHistory,
         contextType: ctx.contextType,
         rolls: ctx.rolls,
       }),
     });
     const reply = data.reply || "";
-    pendingEl.innerHTML = `<div class="edith-msg-body edith-markdown">${renderMarkdown(reply)}</div>`;
-    state.edithHistory.push({ role: "user", text: clean });
-    state.edithHistory.push({ role: "model", text: reply });
+    pendingEl.innerHTML = `<div class="doom-msg-body doom-markdown">${renderMarkdown(reply)}</div>`;
+    state.doomHistory.push({ role: "user", text: clean });
+    state.doomHistory.push({ role: "model", text: reply });
   } catch (err) {
-    pendingEl.innerHTML = `<div class="edith-error-box">${esc(err.message)}</div>`;
+    pendingEl.innerHTML = `<div class="doom-error-box">${esc(err.message)}</div>`;
   } finally {
     inputEl.disabled = false;
     sendBtn.disabled = false;
@@ -1760,18 +1768,18 @@ async function sendEdithMessage(text) {
   }
 }
 
-function initEdith() {
-  const fab = document.getElementById("edithFab");
-  const drawer = document.getElementById("edithDrawer");
-  const closeBtn = document.getElementById("edithCloseBtn");
-  const clearBtn = document.getElementById("edithClearBtn");
-  const form = document.getElementById("edithForm");
+function initDoom() {
+  const fab = document.getElementById("doomFab");
+  const drawer = document.getElementById("doomDrawer");
+  const closeBtn = document.getElementById("doomCloseBtn");
+  const clearBtn = document.getElementById("doomClearBtn");
+  const form = document.getElementById("doomForm");
 
   fab.addEventListener("click", () => {
-    updateEdithContextLabel();
+    updateDoomContextLabel();
     drawer.classList.remove("hidden");
     fab.classList.add("hidden");
-    document.getElementById("edithInput").focus();
+    document.getElementById("doomInput").focus();
   });
 
   closeBtn.addEventListener("click", () => {
@@ -1780,22 +1788,22 @@ function initEdith() {
   });
 
   clearBtn.addEventListener("click", () => {
-    state.edithHistory = [];
-    document.getElementById("edithMessages").innerHTML = `
-      <div class="edith-msg edith-msg-model">
-        <div class="edith-msg-body">Chat cleared. Ask <strong>EDITH</strong> any question about student data, CDC scores, or what parameters to improve.</div>
+    state.doomHistory = [];
+    document.getElementById("doomMessages").innerHTML = `
+      <div class="doom-msg doom-msg-model">
+        <div class="doom-msg-body">Chat cleared. Ask <strong>DOOM-DOOM</strong> any question about student data, CDC scores, or what parameters to improve.</div>
       </div>
     `;
   });
 
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    sendEdithMessage(document.getElementById("edithInput").value);
+    sendDoomMessage(document.getElementById("doomInput").value);
   });
 
-  document.querySelectorAll("[data-edith-prompt]").forEach((chip) => {
+  document.querySelectorAll("[data-doom-prompt]").forEach((chip) => {
     chip.addEventListener("click", () => {
-      sendEdithMessage(chip.getAttribute("data-edith-prompt"));
+      sendDoomMessage(chip.getAttribute("data-doom-prompt"));
     });
   });
 }

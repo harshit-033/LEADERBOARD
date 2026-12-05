@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 
 from cdc_live import CDCLiveClient, resolve_chromium_executable
 from coding_profiles import get_student_coding_profiles
-from edith_ai import generate_edith_report, run_edith_chat
+from doom_ai import generate_doom_report, run_doom_chat
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.getenv("CDC_DATA_DIR") or (BASE_DIR / "data"))
@@ -291,19 +291,19 @@ class CompareRequest(BaseModel):
     refresh: bool = False
 
 
-class EdithChatTurn(BaseModel):
+class DoomChatTurn(BaseModel):
     role: str
     text: str
 
 
-class EdithChatRequest(BaseModel):
+class DoomChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=2000)
-    history: list[EdithChatTurn] = Field(default_factory=list)
+    history: list[DoomChatTurn] = Field(default_factory=list)
     contextType: str = "leaderboard"
     rolls: list[str] = Field(default_factory=list)
 
 
-class EdithReportRequest(BaseModel):
+class DoomReportRequest(BaseModel):
     mode: str = Field(..., pattern="^(profile|compare)$")
     rolls: list[str] = Field(..., min_length=1, max_length=4)
 
@@ -739,7 +739,7 @@ _BRANCH_ALIASES = {
 }
 
 
-async def _resolve_edith_context(
+async def _resolve_doom_context(
     rolls: list[str],
     query_text: str = "",
     history: list[dict[str, str]] | None = None,
@@ -860,13 +860,14 @@ async def _resolve_edith_context(
     return students_ctx, batch_summary
 
 
+@app.post("/api/doom/chat")
 @app.post("/api/edith/chat")
-async def edith_chat(request: Request, req: EdithChatRequest) -> dict[str, Any]:
+async def doom_chat(request: Request, req: DoomChatRequest) -> dict[str, Any]:
     _enforce_live_rate_limit(request, weight=1)
     history = [{"role": t.role, "text": t.text} for t in req.history]
-    students_ctx, batch_summary = await _resolve_edith_context(req.rolls, req.message, history=history)
+    students_ctx, batch_summary = await _resolve_doom_context(req.rolls, req.message, history=history)
     try:
-        return await run_edith_chat(
+        return await run_doom_chat(
             message=req.message,
             history=history,
             context_type=req.contextType,
@@ -877,8 +878,9 @@ async def edith_chat(request: Request, req: EdithChatRequest) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+@app.post("/api/doom/report")
 @app.post("/api/edith/report")
-async def edith_report(request: Request, req: EdithReportRequest) -> dict[str, Any]:
+async def doom_report(request: Request, req: DoomReportRequest) -> dict[str, Any]:
     _enforce_live_rate_limit(request, weight=1)
     unique_rolls = [r.strip() for r in req.rolls if r.strip()]
     if req.mode == "compare" and len(unique_rolls) < 2:
@@ -886,12 +888,12 @@ async def edith_report(request: Request, req: EdithReportRequest) -> dict[str, A
     if req.mode == "profile" and len(unique_rolls) != 1:
         raise HTTPException(status_code=400, detail="Select 1 student to generate a profile report.")
 
-    students_ctx, batch_summary = await _resolve_edith_context(unique_rolls)
+    students_ctx, batch_summary = await _resolve_doom_context(unique_rolls)
     if len(students_ctx) != len(unique_rolls):
         raise HTTPException(status_code=404, detail="One or more selected students were not found.")
 
     try:
-        res = await generate_edith_report(
+        res = await generate_doom_report(
             mode=req.mode,
             students_context=students_ctx,
             batch_summary=batch_summary,

@@ -1,4 +1,4 @@
-"""EDITH AI Assistant & On-Demand CDC Improvement Report Generator powered by Gemini."""
+"""DOOM-DOOM AI Assistant & On-Demand CDC Improvement Report Generator powered by Gemini."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 _ENV_PATH = Path(__file__).resolve().parent / ".env"
 
 CDC_GUIDE_CONTEXT = """
-You are EDITH, the official AI Performance Mentor for the CDC (Career Development Centre) Batch 2028 Student Portal (GLBITM).
+You are DOOM-DOOM, the official AI Performance Mentor for the CDC (Career Development Centre) Batch 2028 Student Portal (GLBITM).
 
 OFFICIAL CDC CODING SCORE CALCULATION GUIDE (CDC_Student_Scoring_Guide_Final_15_25_60):
 1. Platform Eligibility (Mandatory Gate per Platform):
@@ -55,7 +55,7 @@ BATCH 2028 OBSERVED RANK & ATTENDANCE RULES:
   * 10.0% – 39.99%: `Training on Hold` / `ToH`
   * < 10.0%: `Debarred`
 
-Guidelines for EDITH:
+Guidelines for DOOM-DOOM:
 - Always ground explanations and calculations in the exact student data and `cdcGuideBreakdown` provided in JSON. Never invent numbers not present in the context.
 - Formatting rule: Use `×` (not `*` and not LaTeX `$$`) for multiplication formulas so formulas read cleanly in plain Markdown (e.g., `0.60 × 53.22 + 0.40 × 93.83 = 69.47`).
 - Explicitly point out where the student loses points under the CDC guide (e.g., platform ineligibility `<15 solved` or `<2 contests`, LeetCode capped at 10% weight vs Codeforces/CodeChef at 80% weight, Hard problems carrying 60% of Problem Score vs Easy 15%, Contest Score carrying 60% of Platform Score, or low 90-day Consistency `< 45` days).
@@ -331,11 +331,11 @@ async def _call_gemini(
             if resp.status_code == 200:
                 candidates = data.get("candidates") or []
                 if not candidates:
-                    raise RuntimeError("EDITH received an empty response from Gemini.")
+                    raise RuntimeError("DOOM-DOOM received an empty response from Gemini.")
                 parts = (candidates[0].get("content") or {}).get("parts") or []
                 text = "\n".join(p.get("text", "") for p in parts if p.get("text")).strip()
                 if not text:
-                    raise RuntimeError("EDITH could not parse text from Gemini response.")
+                    raise RuntimeError("DOOM-DOOM could not parse text from Gemini response.")
                 return {"text": text, "model": model}
 
             err = data.get("error") or {}
@@ -345,21 +345,21 @@ async def _call_gemini(
                 if det.get("reason"):
                     reason = f" ({det['reason']})"
                     break
-            last_err = f"EDITH Gemini API error [{resp.status_code}{reason}]: {msg}"
+            last_err = f"DOOM-DOOM Gemini API error [{resp.status_code}{reason}]: {msg}"
             if resp.status_code not in (404, 429, 503):
                 break
 
     raise RuntimeError(last_err)
 
 
-async def run_edith_chat(
+async def run_doom_chat(
     message: str,
     history: list[dict[str, str]],
     context_type: str,
     students_context: list[tuple[dict[str, Any], dict[str, Any] | None]],
     batch_summary: dict[str, Any],
 ) -> dict[str, Any]:
-    """Answer student questions & parameter improvement doubts using EDITH."""
+    """Answer student questions & parameter improvement doubts using DOOM-DOOM."""
     compact_students = [_compact_student_payload(s, c) for s, c in students_context]
     system_prompt = (
         f"{CDC_GUIDE_CONTEXT}\n\n"
@@ -381,12 +381,12 @@ async def run_edith_chat(
     return {"reply": res["text"], "model": res["model"]}
 
 
-async def generate_edith_report(
+async def generate_doom_report(
     mode: str,
     students_context: list[tuple[dict[str, Any], dict[str, Any] | None]],
     batch_summary: dict[str, Any],
 ) -> dict[str, Any]:
-    """Generate an on-demand EDITH CDC & Coding Profile Improvement Report."""
+    """Generate an on-demand DOOM-DOOM CDC & Coding Profile Improvement Report."""
     compact_students = [_compact_student_payload(s, c) for s, c in students_context]
     system_prompt = (
         f"{CDC_GUIDE_CONTEXT}\n\n"
@@ -395,7 +395,7 @@ async def generate_edith_report(
 
     if mode == "compare":
         prompt = (
-            "Generate a detailed **EDITH Side-by-Side CDC Score & Improvement Report** based strictly on the CDC Scoring Guide (`cdcGuideBreakdown`) for these students:\n"
+            "Generate a detailed **DOOM-DOOM Side-by-Side CDC Score & Improvement Report** based strictly on the CDC Scoring Guide (`cdcGuideBreakdown`) for these students:\n"
             f"{json.dumps(compact_students, ensure_ascii=False)}\n\n"
             "Structure the report in clean Markdown with:\n"
             "1. **CDC Score Breakdown Comparison** (`S_CF`, `S_CC`, `S_LC`, Eligibility status, Primary Score, Confidence, Consistency `90d/45`, Official `CP Score`, Coding Rank, and Attendance status).\n"
@@ -404,7 +404,7 @@ async def generate_edith_report(
         )
     else:
         prompt = (
-            "Generate a comprehensive **EDITH Personal CDC Score & Improvement Report** based strictly on the CDC Scoring Guide (`cdcGuideBreakdown`) for this student:\n"
+            "Generate a comprehensive **DOOM-DOOM Personal CDC Score & Improvement Report** based strictly on the CDC Scoring Guide (`cdcGuideBreakdown`) for this student:\n"
             f"{json.dumps(compact_students[0], ensure_ascii=False)}\n\n"
             "Structure the report in clean Markdown with:\n"
             "1. **CDC Score Guide Breakdown** (show Eligibility on CF/CC/LC, Problem Score `15/25/60`, Contest Score, `S_CF`, `S_CC`, `S_LC`, Primary Score `80%/10%/10%`, Confidence, 90-day Consistency `/45`, Official `CP Score`, Coding Rank, and Attendance status).\n"

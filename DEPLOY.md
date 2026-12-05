@@ -6,7 +6,7 @@
 - Auto-resolved Chromium executable via `CHROMIUM_PATH` or system PATH (falls back to Playwright-bundled Chromium)
 - GZip response compression + security headers (`X-Content-Type-Options`, `Referrer-Policy`)
 - Per-IP sliding-window rate limiter on live refresh endpoints (`LIVE_RATE_LIMIT_PER_MIN`, default `15`)
-- EDITH AI mentor & on-demand report generator (`GEMINI_API_KEY`, `GEMINI_MODEL`)
+- DOOM-DOOM AI mentor & on-demand report generator (`GEMINI_API_KEY`, `GEMINI_MODEL`)
 - `/api/health` endpoint and container `HEALTHCHECK`
 
 ## Option 1: Docker Compose (VPS / Cloud VM)
