@@ -390,8 +390,12 @@ async function openStudent(rollNo, live = false, refreshCoding = false) {
     state.selectedCoding = null;
     renderProfileView();
     if (live) {
-      showToast(`Live CDC data refreshed for ${stuResp.student.name}`);
-      loadLeaderboard();
+      if (stuResp.liveRefreshed) {
+        showToast(`Live CDC data refreshed for ${stuResp.student.name}`);
+        loadLeaderboard();
+      } else if (stuResp.liveError) {
+        showToast("Loaded cached CDC data (live CDC refresh unavailable)");
+      }
     }
     loadStudentCoding(cleanRoll, refreshCoding);
   } catch (err) {

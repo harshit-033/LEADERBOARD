@@ -6,6 +6,7 @@ import asyncio
 from collections import deque
 from contextlib import asynccontextmanager
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -31,6 +32,7 @@ STATIC_DIR = BASE_DIR / "static"
 CDC_CACHE_PATH = DATA_DIR / "cdc_cache.json"
 
 LIVE_RATE_LIMIT_PER_MIN = int(os.getenv("LIVE_RATE_LIMIT_PER_MIN", "15"))
+logger = logging.getLogger(__name__)
 
 _cdc_lock = threading.Lock()
 _cdc_store: dict[str, dict[str, Any]] = {}
@@ -503,10 +505,22 @@ async def get_student(
         raise HTTPException(status_code=400, detail="Roll number is required")
 
     live_refreshed = False
+    live_error: str | None = None
     if live or clean_roll not in _cdc_store:
         _enforce_live_rate_limit(request, weight=1)
-        await _refresh_student_live(clean_roll)
-        live_refreshed = True
+        try:
+            await _refresh_student_live(clean_roll)
+            live_refreshed = True
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.warning("Live CDC refresh failed for %s: %s", clean_roll, exc)
+            live_error = str(exc)
+            if clean_roll not in _cdc_store:
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Live CDC fetch failed for {clean_roll}: {live_error}",
+                ) from exc
 
     _, by_roll, _ = _build_enriched_roster()
     student = by_roll.get(clean_roll)
@@ -516,6 +530,7 @@ async def get_student(
     return {
         "student": student,
         "liveRefreshed": live_refreshed,
+        **({"liveError": live_error} if live_error else {}),
     }
 
 
@@ -553,7 +568,17 @@ async def compare_students(request: Request, req: CompareRequest) -> dict[str, A
 
     if req.refresh:
         _enforce_live_rate_limit(request, weight=len(unique_rolls))
-        await asyncio.gather(*[_refresh_student_live(r) for r in unique_rolls])
+        results = await asyncio.gather(
+            *[_refresh_student_live(r) for r in unique_rolls],
+            return_exceptions=True,
+        )
+        for roll, res in zip(unique_rolls, results):
+            if isinstance(res, HTTPException):
+                raise res
+            if isinstance(res, Exception):
+                logger.warning("Live CDC compare refresh failed for %s: %s", roll, res)
+                if roll not in _cdc_store:
+                    raise HTTPException(status_code=502, detail=f"Live CDC fetch failed for {roll}: {res}") from res
     else:
         missing = [r for r in unique_rolls if r not in _cdc_store]
         if missing:
