@@ -1626,6 +1626,161 @@ function updateDoomContextLabel() {
 
 const DOOM_REPORT_BTN_HTML = `<img class="btn-mascot-icon" src="/static/doom_doom_mascot.png" alt="" aria-hidden="true"><span>Generate Report</span>`;
 
+function buildDoomReportFilename(mode, rolls, ext) {
+  const safeRolls = (rolls || [])
+    .map((r) => String(r || "").replace(/[^a-zA-Z0-9_-]/g, ""))
+    .filter(Boolean)
+    .slice(0, 4);
+  const slug = safeRolls.length ? safeRolls.join("-") : "student";
+  const prefix = mode === "compare" ? "doom-doom-compare" : "doom-doom-report";
+  return `${prefix}-${slug}.${ext}`;
+}
+
+function triggerBlobDownload(filename, content, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function buildStandaloneDoomReportHtml({ title, subtitle, renderedBodyHtml }) {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${esc(title)}</title>
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 28px 20px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: #1c1917;
+      background: #f8f6f2;
+      line-height: 1.6;
+    }
+    .sheet {
+      max-width: 900px;
+      margin: 0 auto;
+      background: #ffffff;
+      border: 1px solid #e7e2d8;
+      border-top: 5px solid #15803d;
+      border-radius: 12px;
+      padding: 24px 28px;
+    }
+    .header {
+      border-bottom: 1px solid #e7e2d8;
+      padding-bottom: 14px;
+      margin-bottom: 18px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      background: #dcfce7;
+      color: #166534;
+      margin-bottom: 6px;
+    }
+    h1 {
+      margin: 0 0 4px;
+      font-size: 21px;
+      color: #0f172a;
+    }
+    .meta {
+      font-size: 12.5px;
+      color: #57534e;
+    }
+    h2, h3, h4 {
+      color: #6b2737;
+      margin: 16px 0 6px;
+      line-height: 1.3;
+    }
+    h2 { font-size: 17px; }
+    h3 { font-size: 15px; }
+    h4 { font-size: 14px; }
+    p { margin: 6px 0; }
+    ul, ol { margin: 6px 0 10px; padding-left: 22px; }
+    li { margin: 4px 0; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12.5px;
+      background: #f5f3ee;
+      border: 1px solid #e7e2d8;
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+    hr {
+      border: none;
+      border-top: 1px solid #e7e2d8;
+      margin: 14px 0;
+    }
+    .doom-table-wrap { overflow-x: auto; margin: 10px 0 14px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td {
+      border: 1px solid #e7e2d8;
+      padding: 7px 10px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th { background: #f5f3ee; font-weight: 700; }
+    tr:nth-child(even) td { background: #fcfbf9; }
+    @media print {
+      body { background: #ffffff; padding: 0; }
+      .sheet { border: none; border-radius: 0; padding: 0; max-width: none; }
+    }
+  </style>
+</head>
+<body>
+  <article class="sheet">
+    <header class="header">
+      <div class="badge">CDC Batch 2028 · DOOM-DOOM AI Mentor</div>
+      <h1>${esc(title)}</h1>
+      <div class="meta">${esc(subtitle)}</div>
+    </header>
+    <main>${renderedBodyHtml}</main>
+  </article>
+</body>
+</html>`;
+}
+
+function printHtmlDocument(htmlDoc) {
+  const frame = document.createElement("iframe");
+  frame.style.position = "fixed";
+  frame.style.right = "0";
+  frame.style.bottom = "0";
+  frame.style.width = "0";
+  frame.style.height = "0";
+  frame.style.border = "0";
+  frame.setAttribute("aria-hidden", "true");
+  document.body.appendChild(frame);
+
+  const cleanup = () => {
+    setTimeout(() => frame.remove(), 1000);
+  };
+  frame.onload = () => {
+    try {
+      frame.contentWindow.focus();
+      frame.contentWindow.print();
+    } catch (_) {
+      showToast("Could not open print dialog.");
+    } finally {
+      cleanup();
+    }
+  };
+  frame.srcdoc = htmlDoc;
+}
+
 async function generateDoomReport(mode, rolls, slotId, btnId) {
   const slot = document.getElementById(slotId);
   const btn = document.getElementById(btnId);
@@ -1658,24 +1813,58 @@ async function generateDoomReport(mode, rolls, slotId, btnId) {
       body: JSON.stringify({ mode, rolls }),
     });
     const rawReport = data.report || "";
+    const renderedReportHtml = renderMarkdown(rawReport);
+    const reportTitle = `DOOM-DOOM ${mode === "compare" ? "Comparison" : "Personal"} Improvement Report`;
+    const reportSubtitle = `Rolls: ${rolls.join(", ")} · Model: ${data.model || "gemini"} · Generated at ${data.generatedAt || ""}`;
     slot.innerHTML = `
       <div class="card doom-report-card">
         <div class="doom-report-head">
           <div class="doom-report-title">
             <div class="doom-avatar"><img class="doom-avatar-img" src="/static/doom_doom_mascot.png" alt="DOOM-DOOM"></div>
             <div>
-              <strong>DOOM-DOOM ${mode === "compare" ? "Comparison" : "Personal"} Improvement Report</strong>
+              <strong>${esc(reportTitle)}</strong>
               <div class="muted">Model: <span class="mono">${esc(data.model || "gemini")}</span> · Generated at <span class="mono">${esc(data.generatedAt || "")}</span></div>
             </div>
           </div>
-          <div class="row-actions">
-            <button class="btn btn-secondary btn-sm" type="button" data-copy-doom-report="1">Copy Report</button>
+          <div class="doom-report-actions">
+            <button class="btn btn-doom btn-sm" type="button" data-download-doom-html="1">Download HTML</button>
+            <button class="btn btn-secondary btn-sm" type="button" data-download-doom-md="1">Download MD</button>
+            <button class="btn btn-secondary btn-sm" type="button" data-print-doom-pdf="1">Save PDF</button>
+            <button class="btn btn-secondary btn-sm" type="button" data-copy-doom-report="1">Copy</button>
             <button class="btn btn-secondary btn-sm" type="button" data-close-doom-report="${esc(slotId)}">Close</button>
           </div>
         </div>
-        <div class="doom-markdown">${renderMarkdown(rawReport)}</div>
+        <div class="doom-markdown">${renderedReportHtml}</div>
       </div>
     `;
+    const standaloneHtml = buildStandaloneDoomReportHtml({
+      title: reportTitle,
+      subtitle: reportSubtitle,
+      renderedBodyHtml: renderedReportHtml,
+    });
+    const downloadHtmlBtn = slot.querySelector("[data-download-doom-html]");
+    if (downloadHtmlBtn) {
+      downloadHtmlBtn.addEventListener("click", () => {
+        const fname = buildDoomReportFilename(mode, rolls, "html");
+        triggerBlobDownload(fname, standaloneHtml, "text/html;charset=utf-8");
+        showToast(`Downloaded ${fname}`);
+      });
+    }
+    const downloadMdBtn = slot.querySelector("[data-download-doom-md]");
+    if (downloadMdBtn) {
+      downloadMdBtn.addEventListener("click", () => {
+        const fname = buildDoomReportFilename(mode, rolls, "md");
+        const mdContent = `# ${reportTitle}\n> ${reportSubtitle}\n\n${rawReport}\n`;
+        triggerBlobDownload(fname, mdContent, "text/markdown;charset=utf-8");
+        showToast(`Downloaded ${fname}`);
+      });
+    }
+    const printPdfBtn = slot.querySelector("[data-print-doom-pdf]");
+    if (printPdfBtn) {
+      printPdfBtn.addEventListener("click", () => {
+        printHtmlDocument(standaloneHtml);
+      });
+    }
     const copyBtn = slot.querySelector("[data-copy-doom-report]");
     if (copyBtn) {
       copyBtn.addEventListener("click", async () => {

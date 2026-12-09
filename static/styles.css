@@ -1607,6 +1607,13 @@ select {
   border-bottom: 1px solid var(--border);
 }
 
+.doom-report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
 .doom-report-title {
   display: flex;
   align-items: center;
