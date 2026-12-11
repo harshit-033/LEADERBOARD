@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 
 from cdc_live import CDCLiveClient, resolve_chromium_executable
 from coding_profiles import get_student_coding_profiles
+from contests import get_upcoming_contests
 from doom_ai import generate_doom_report, run_doom_chat
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -165,6 +166,39 @@ def _save_cdc_store() -> None:
     tmp.replace(CDC_CACHE_PATH)
 
 
+def _assign_metric_ranks(
+    records: list[dict[str, Any]],
+    num_key: str,
+    out_rank_key: str,
+    descending: bool = True,
+) -> int:
+    """Assign 1-based standard competition ranks for a numeric student field; returns ranked count."""
+    eligible = [r for r in records if r.get(num_key) is not None]
+    eligible.sort(
+        key=lambda r: (
+            -float(r[num_key]) if descending else float(r[num_key]),
+            r["codingRankNum"] if r["codingRankNum"] is not None else 10**9,
+            r["rollNo"],
+        )
+    )
+    prev_val: float | None = None
+    prev_rank = 0
+    for idx, r in enumerate(eligible, start=1):
+        val = float(r[num_key])
+        if prev_val is not None and val == prev_val:
+            rank = prev_rank
+        else:
+            rank = idx
+            prev_val = val
+            prev_rank = rank
+        r[out_rank_key] = rank
+
+    for r in records:
+        if r.get(num_key) is None:
+            r[out_rank_key] = None
+    return len(eligible)
+
+
 def _build_enriched_roster() -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], dict[str, Any]]:
     with _cdc_lock:
         snapshot = list(_cdc_store.values())
@@ -253,11 +287,33 @@ def _build_enriched_roster() -> tuple[list[dict[str, Any]], dict[str, dict[str, 
             r["rankedTotal"] = ranked_total
             r["percentile"] = None
 
+    avg_ranked_total = _assign_metric_ranks(records, "assessmentsAvgNum", "assessmentsAvgRank", descending=True)
+    cp_ranked_total = _assign_metric_ranks(records, "cpScoreNum", "cpScoreRank", descending=True)
+    comm_ranked_total = _assign_metric_ranks(records, "commScoreNum", "commScoreRank", descending=True)
+    att_ranked_total = _assign_metric_ranks(records, "oddAttendanceNum", "oddAttendanceRank", descending=True)
+
+    parameter_totals = {
+        "codingRank": ranked_total,
+        "assessmentsAvg": avg_ranked_total,
+        "cpScore": cp_ranked_total,
+        "commScore": comm_ranked_total,
+        "oddAttendance": att_ranked_total,
+    }
+    for r in records:
+        r["parameterRanks"] = {
+            "codingRank": {"rank": r["codingRankNum"], "total": ranked_total},
+            "assessmentsAvg": {"rank": r["assessmentsAvgRank"], "total": avg_ranked_total},
+            "cpScore": {"rank": r["cpScoreRank"], "total": cp_ranked_total},
+            "commScore": {"rank": r["commScoreRank"], "total": comm_ranked_total},
+            "oddAttendance": {"rank": r["oddAttendanceRank"], "total": att_ranked_total},
+        }
+
     by_roll = {r["rollNo"]: r for r in records}
     meta = {
         "totalStudents": len(records),
         "rankedStudents": ranked_total,
         "unrankedStudents": len(records) - ranked_total,
+        "parameterTotals": parameter_totals,
     }
     return records, by_roll, meta
 
@@ -395,6 +451,15 @@ async def overview() -> dict[str, Any]:
     }
 
 
+_RANK_FIELD_MAP = {
+    "codingRank": ("codingRankNum", "codingRank"),
+    "assessmentsAvg": ("assessmentsAvgRank", "assessmentsAvg"),
+    "cpScore": ("cpScoreRank", "cpScore"),
+    "commScore": ("commScoreRank", "commScore"),
+    "oddAttendance": ("oddAttendanceRank", "oddAttendance"),
+}
+
+
 @app.get("/api/students")
 async def list_students(
     q: str = Query("", max_length=100),
@@ -408,6 +473,7 @@ async def list_students(
 ) -> dict[str, Any]:
     records, _, meta = _build_enriched_roster()
     q_clean = q.strip().lower()
+    active_rank_field, active_rank_by = _RANK_FIELD_MAP.get(sort_by, ("codingRankNum", "codingRank"))
 
     filtered = []
     for r in records:
@@ -415,7 +481,7 @@ async def list_students(
             continue
         if status != "ALL" and r["status"] != status:
             continue
-        if ranked_only and r["codingRankNum"] is None:
+        if ranked_only and r.get(active_rank_field) is None:
             continue
         if q_clean:
             if q_clean not in r["rollNo"].lower() and q_clean not in r["name"].lower():
@@ -433,22 +499,22 @@ async def list_students(
             v = r["assessmentsAvgNum"]
             if v is None:
                 return (1, 0, r["rollNo"])
-            return (0, -v if reverse else v, r["rollNo"])
+            return (0, -v if reverse else v, r["codingRankNum"] if r["codingRankNum"] is not None else 10**9, r["rollNo"])
         if sort_by == "cpScore":
             v = r["cpScoreNum"]
             if v is None:
                 return (1, 0, r["rollNo"])
-            return (0, -v if reverse else v, r["rollNo"])
+            return (0, -v if reverse else v, r["codingRankNum"] if r["codingRankNum"] is not None else 10**9, r["rollNo"])
         if sort_by == "commScore":
             v = r["commScoreNum"]
             if v is None:
                 return (1, 0, r["rollNo"])
-            return (0, -v if reverse else v, r["rollNo"])
+            return (0, -v if reverse else v, r["codingRankNum"] if r["codingRankNum"] is not None else 10**9, r["rollNo"])
         if sort_by == "oddAttendance":
             v = r["oddAttendanceNum"]
             if v is None:
                 return (1, 0, r["rollNo"])
-            return (0, -v if reverse else v, r["rollNo"])
+            return (0, -v if reverse else v, r["codingRankNum"] if r["codingRankNum"] is not None else 10**9, r["rollNo"])
         v = r["codingRankNum"]
         if v is None:
             return (1, 10**9, r["rollNo"])
@@ -462,15 +528,26 @@ async def list_students(
     total = len(filtered)
     start = (page - 1) * limit
     items = filtered[start:start + limit]
+    for item in items:
+        rank_val = item.get(active_rank_field)
+        item["activeRankNum"] = rank_val
+        item["activeRank"] = str(rank_val) if rank_val is not None else "-"
+        item["activeRankBy"] = active_rank_by
 
     return {
         "total": total,
         "page": page,
         "limit": limit,
         "totalPages": max(1, (total + limit - 1) // limit),
+        "rankBy": active_rank_by,
         "meta": meta,
         "items": items,
     }
+
+
+@app.get("/api/contests")
+async def upcoming_contests(refresh: bool = Query(False)) -> dict[str, Any]:
+    return await get_upcoming_contests(refresh=refresh)
 
 
 async def _refresh_student_live(roll_no: str) -> dict[str, Any]:

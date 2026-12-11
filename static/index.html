@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>CDC Student Ranking &amp; Coding Analytics Portal — Batch 2028</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%236b2737'/%3E%3Ctext x='50%25' y='55%25' dominant-baseline='middle' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='800' font-size='22'%3ECDC%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/styles.css?v=20261210b">
+  <link rel="stylesheet" href="/static/styles.css?v=20261211a">
 </head>
 <body>
   <header class="topbar">
@@ -42,6 +42,9 @@
           Compare <span id="navCompareCount" class="nav-count">0/4</span>
         </button>
         <button class="nav-tab" data-tab="analytics">Batch Analytics</button>
+        <button class="nav-tab" data-tab="contests">
+          Contests <span id="navContestsCount" class="nav-count hidden">0</span>
+        </button>
       </nav>
     </div>
   </header>
@@ -70,9 +73,9 @@
             </select>
           </div>
           <div class="field-group">
-            <label for="sortBy">Sort By</label>
+            <label for="sortBy">Rank / Sort By</label>
             <select id="sortBy">
-              <option value="codingRank">Coding Rank</option>
+              <option value="codingRank">CDC Coding Rank</option>
               <option value="assessmentsAvg">Assessments AVG</option>
               <option value="cpScore">CP Score</option>
               <option value="commScore">Comm. Score</option>
@@ -115,7 +118,7 @@
           <table class="data-table">
             <thead>
               <tr>
-                <th class="col-center">Rank</th>
+                <th id="rankColHeader" class="col-center">Rank</th>
                 <th>Roll No.</th>
                 <th>Name</th>
                 <th class="col-center">Branch</th>
@@ -232,6 +235,35 @@
         <div class="card empty-state"><p>Loading batch analytics...</p></div>
       </div>
     </section>
+
+    <!-- TAB 5: UPCOMING CONTESTS -->
+    <section id="tab-contests" class="tab-panel">
+      <div class="card analytics-header-card">
+        <div class="compare-header-row">
+          <div>
+            <h2>Upcoming Coding Contests</h2>
+            <p id="contestsUpdatedNote" class="muted">Live schedules from LeetCode, CodeChef &amp; Codeforces — separated into Today, This Week &amp; Upcoming Weeks.</p>
+          </div>
+          <div class="compare-actions">
+            <button id="refreshContestsBtn" class="btn btn-primary" type="button">Refresh Contests</button>
+          </div>
+        </div>
+        <div class="contests-toolbar-row">
+          <div id="contestsPlatformFilter" class="contests-filter-pills" role="group" aria-label="Filter by platform">
+            <button class="contest-pill-btn active" type="button" data-contest-plat="ALL">All Platforms</button>
+            <button class="contest-pill-btn" type="button" data-contest-plat="leetcode">LeetCode</button>
+            <button class="contest-pill-btn" type="button" data-contest-plat="codechef">CodeChef</button>
+            <button class="contest-pill-btn" type="button" data-contest-plat="codeforces">Codeforces</button>
+          </div>
+          <div id="contestsPlatformStatus" class="contests-status-bar"></div>
+        </div>
+      </div>
+
+      <div id="contestsKpiGrid" class="kpi-grid"></div>
+      <div id="contestsContent" class="analytics-stack">
+        <div class="card empty-state"><p>Loading upcoming contests from LeetCode, CodeChef &amp; Codeforces...</p></div>
+      </div>
+    </section>
   </main>
 
   <!-- Floating Compare Tray -->
@@ -301,7 +333,7 @@
     </form>
   </aside>
 
-  <script src="/static/app.js?v=20261210b"></script>
+  <script src="/static/app.js?v=20261211a"></script>
 </body>
 </html>
 

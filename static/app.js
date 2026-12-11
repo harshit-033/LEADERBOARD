@@ -18,6 +18,9 @@ const state = {
   doomHistory: [],
   syncPollTimer: null,
   lastSyncRefreshProcessed: 0,
+  contestsData: null,
+  contestsPlatform: "ALL",
+  contestsTimer: null,
 };
 
 function esc(val) {
@@ -100,6 +103,8 @@ function syncUrlHash() {
     nextHash = rolls ? `#compare=${encodeURIComponent(rolls)}` : "#compare";
   } else if (state.tab === "analytics") {
     nextHash = "#analytics";
+  } else if (state.tab === "contests") {
+    nextHash = "#contests";
   } else {
     nextHash = "#leaderboard";
   }
@@ -123,6 +128,17 @@ function switchTab(tabName, skipCompareRender = false) {
     renderCompareView();
   } else if (tabName === "analytics" && state.overview) {
     renderAnalytics();
+  } else if (tabName === "contests") {
+    ensureContestsLoaded();
+    if (!state.contestsTimer) {
+      state.contestsTimer = setInterval(() => {
+        if (state.tab === "contests" && state.contestsData) renderContestsView();
+      }, 30000);
+    }
+  }
+  if (tabName !== "contests" && state.contestsTimer) {
+    clearInterval(state.contestsTimer);
+    state.contestsTimer = null;
   }
   updateDoomContextLabel();
   syncUrlHash();
@@ -280,7 +296,21 @@ async function loadLeaderboard() {
   renderLeaderboardRows(data.items);
 }
 
+const RANK_HEADER_LABELS = {
+  codingRank: "Rank",
+  assessmentsAvg: "Assess. Rank",
+  cpScore: "CP Rank",
+  commScore: "Comm. Rank",
+  oddAttendance: "Att. Rank",
+};
+
 function renderLeaderboardRows(items) {
+  const rankHeaderEl = document.getElementById("rankColHeader");
+  if (rankHeaderEl) {
+    rankHeaderEl.textContent = RANK_HEADER_LABELS[state.sortBy] || "Rank";
+  }
+  const showParamSubRank = ["assessmentsAvg", "cpScore", "commScore", "oddAttendance"].includes(state.sortBy);
+
   const tbody = document.getElementById("leaderboardBody");
   const mobileList = document.getElementById("mobileLeaderboardList");
   if (!items || items.length === 0) {
@@ -299,9 +329,14 @@ function renderLeaderboardRows(items) {
   tbody.innerHTML = items
     .map((s) => {
       const added = isInCompare(s.rollNo);
+      const dispRank = showParamSubRank ? s.activeRank : s.codingRank;
+      const dispRankNum = showParamSubRank ? s.activeRankNum : s.codingRankNum;
+      const subRankHtml = showParamSubRank
+        ? `<div class="sub-rank-note">CDC ${s.codingRankNum ? `#${esc(s.codingRank)}` : "-"}</div>`
+        : "";
       return `
         <tr data-roll="${esc(s.rollNo)}">
-          <td class="col-center">${rankBadgeHtml(s.codingRank, s.codingRankNum)}</td>
+          <td class="col-center">${rankBadgeHtml(dispRank, dispRankNum)}${subRankHtml}</td>
           <td class="mono">${esc(s.rollNo)}</td>
           <td><strong>${esc(s.name)}</strong></td>
           <td class="col-center"><span class="branch-pill">${esc(s.branch)}</span></td>
@@ -328,6 +363,11 @@ function renderLeaderboardRows(items) {
     mobileList.innerHTML = items
       .map((s) => {
         const added = isInCompare(s.rollNo);
+        const dispRank = showParamSubRank ? s.activeRank : s.codingRank;
+        const dispRankNum = showParamSubRank ? s.activeRankNum : s.codingRankNum;
+        const subRankHtml = showParamSubRank
+          ? `<div class="sub-rank-note" style="text-align:right">CDC ${s.codingRankNum ? `#${esc(s.codingRank)}` : "-"}</div>`
+          : "";
         return `
           <div class="mobile-student-card" data-roll="${esc(s.rollNo)}">
             <div class="mobile-card-top">
@@ -338,7 +378,7 @@ function renderLeaderboardRows(items) {
                   <span class="branch-pill">${esc(s.branch)}</span>
                 </div>
               </div>
-              <div>${rankBadgeHtml(s.codingRank, s.codingRankNum)}</div>
+              <div>${rankBadgeHtml(dispRank, dispRankNum)}${subRankHtml}</div>
             </div>
             <div class="mobile-card-metrics">
               <div class="mobile-metric-box">
@@ -473,10 +513,28 @@ function renderProfileView() {
           ${s.seating && s.seating.slot ? `<span>Test Slot: ${esc(s.seating.slot)}</span>` : ""}
         </div>
         <div class="hero-badges">
-          <div class="metric-chip">Coding Rank: <strong>${esc(rankSummary)}</strong></div>
+          <div class="metric-chip is-clickable" data-jump-rank="codingRank">Coding Rank: <strong>${esc(rankSummary)}</strong></div>
           <div class="metric-chip">Branch Rank: <strong>${esc(branchRankSummary)}</strong></div>
           <div class="metric-chip">Batch Percentile: <strong>${s.percentile !== null ? `${s.percentile}%` : "-"}</strong> (${esc(pctSummary)})</div>
         </div>
+        ${
+          s.parameterRanks
+            ? `<div class="param-ranks-strip">
+                ${[
+                  { key: "assessmentsAvg", label: "Assessments Rank" },
+                  { key: "cpScore", label: "CP Score Rank" },
+                  { key: "commScore", label: "Comm. Rank" },
+                  { key: "oddAttendance", label: "Attendance Rank" },
+                ]
+                  .map((p) => {
+                    const info = s.parameterRanks[p.key] || {};
+                    const txt = info.rank ? `#${info.rank} / ${info.total}` : "Unranked (-)";
+                    return `<button class="metric-chip is-clickable" type="button" data-jump-rank="${esc(p.key)}" title="View leaderboard ranked by ${esc(p.label)}">${esc(p.label)}: <strong>${esc(txt)}</strong></button>`;
+                  })
+                  .join("")}
+              </div>`
+            : ""
+        }
         <div class="submitted-links-bar">
           ${[
             { name: "LeetCode", url: validUrl(s.leetcodeUrl) },
@@ -1185,7 +1243,12 @@ function init() {
   });
 
   document.getElementById("sortBy").addEventListener("change", (e) => {
-    state.sortBy = e.target.value;
+    const val = e.target.value;
+    state.sortBy = val;
+    const defaultOrder = ["assessmentsAvg", "cpScore", "commScore", "oddAttendance"].includes(val) ? "desc" : "asc";
+    state.sortOrder = defaultOrder;
+    const orderEl = document.getElementById("sortOrder");
+    if (orderEl) orderEl.value = defaultOrder;
     state.page = 1;
     loadLeaderboard();
   });
@@ -1388,10 +1451,34 @@ function init() {
 
   initDoom();
 
+  document.getElementById("refreshContestsBtn").addEventListener("click", () => loadContests(true));
+  document.getElementById("contestsPlatformFilter").addEventListener("click", (e) => {
+    const pill = e.target.closest("[data-contest-plat]");
+    if (!pill) return;
+    state.contestsPlatform = pill.getAttribute("data-contest-plat");
+    document.querySelectorAll("#contestsPlatformFilter .contest-pill-btn").forEach((b) => {
+      b.classList.toggle("active", b === pill);
+    });
+    if (state.contestsData) renderContestsView();
+  });
+
   document.addEventListener("click", (e) => {
     const rem = e.target.closest("[data-remove-compare]");
     if (rem) {
       removeFromCompare(rem.getAttribute("data-remove-compare"));
+      return;
+    }
+    const rankJump = e.target.closest("[data-jump-rank]");
+    if (rankJump) {
+      const param = rankJump.getAttribute("data-jump-rank");
+      const order = ["assessmentsAvg", "cpScore", "commScore", "oddAttendance"].includes(param) ? "desc" : "asc";
+      state.sortBy = param;
+      state.sortOrder = order;
+      state.page = 1;
+      document.getElementById("sortBy").value = param;
+      document.getElementById("sortOrder").value = order;
+      switchTab("leaderboard");
+      loadLeaderboard();
     }
   });
 
@@ -1503,9 +1590,220 @@ async function restoreFromHashAndSync() {
     }
   } else if (hash === "#analytics") {
     switchTab("analytics");
+  } else if (hash === "#contests") {
+    switchTab("contests");
   }
 
+  loadContests(false, true);
   startLiveCdcSync(false);
+}
+
+/* Upcoming Contests (LeetCode, CodeChef, Codeforces) */
+function formatContestDuration(sec) {
+  const mins = Math.round((Number(sec) || 0) / 60);
+  if (mins <= 0) return "-";
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return h > 0 ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}m`;
+}
+
+function formatContestCountdown(startEpoch, endEpoch) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (startEpoch <= nowSec && endEpoch > nowSec) return "Live Now";
+  const diff = Math.max(0, startEpoch - nowSec);
+  const days = Math.floor(diff / 86400);
+  const hours = Math.floor((diff % 86400) / 3600);
+  const mins = Math.floor((diff % 3600) / 60);
+  if (days > 0) return `In ${days}d ${hours}h`;
+  if (hours > 0) return `In ${hours}h ${mins}m`;
+  return `In ${Math.max(1, mins)}m`;
+}
+
+function formatContestStartTime(startEpoch) {
+  const d = new Date(startEpoch * 1000);
+  return d.toLocaleString(undefined, {
+    weekday: "short",
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function bucketizeContests(contests) {
+  const now = new Date();
+  const nowSec = Math.floor(now.getTime() / 1000);
+  const endOfTodaySec = Math.floor(
+    new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).getTime() / 1000
+  );
+  const endOfWeekSec = Math.floor(
+    new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7, 23, 59, 59, 999).getTime() / 1000
+  );
+
+  const today = [];
+  const thisWeek = [];
+  const upcomingWeeks = [];
+
+  for (const c of contests) {
+    const startSec = Number(c.startEpoch || 0);
+    const endSec = Number(c.endEpoch || startSec);
+    if (endSec <= nowSec) continue;
+    if (startSec <= endOfTodaySec) today.push(c);
+    else if (startSec <= endOfWeekSec) thisWeek.push(c);
+    else upcomingWeeks.push(c);
+  }
+  return { today, thisWeek, upcomingWeeks };
+}
+
+async function ensureContestsLoaded() {
+  if (!state.contestsData) {
+    await loadContests(false);
+  } else {
+    renderContestsView();
+  }
+}
+
+async function loadContests(refresh = false, silent = false) {
+  const btn = document.getElementById("refreshContestsBtn");
+  const container = document.getElementById("contestsContent");
+  if (!silent && btn) {
+    btn.disabled = true;
+    btn.textContent = "Refreshing...";
+  }
+  try {
+    const data = await apiJson(`/api/contests?refresh=${refresh ? "true" : "false"}`);
+    state.contestsData = data;
+    const badge = document.getElementById("navContestsCount");
+    if (badge) {
+      badge.textContent = String(data.count || 0);
+      badge.classList.toggle("hidden", !data.count);
+    }
+    renderContestsView();
+    if (refresh && !silent) showToast(`Loaded ${data.count} upcoming contests.`);
+  } catch (err) {
+    if (!silent && container) {
+      container.innerHTML = `<div class="card empty-state"><p>Could not load upcoming contests: ${esc(err.message)}</p></div>`;
+    }
+  } finally {
+    if (!silent && btn) {
+      btn.disabled = false;
+      btn.textContent = "Refresh Contests";
+    }
+  }
+}
+
+function renderContestBucket(title, subtitle, items, emptyMsg) {
+  return `
+    <div class="card contests-bucket-card">
+      <div class="contests-bucket-head">
+        <div class="contests-bucket-title">
+          <h3>${esc(title)}</h3>
+          <span class="contests-bucket-count">${items.length}</span>
+        </div>
+        <span class="muted">${esc(subtitle)}</span>
+      </div>
+      ${
+        items.length === 0
+          ? `<p class="muted" style="margin:0">${esc(emptyMsg)}</p>`
+          : `<div class="contest-grid">
+              ${items
+                .map(
+                  (c) => `
+                  <article class="contest-card">
+                    <div class="contest-card-top">
+                      <span class="contest-plat-badge is-${esc(c.platform)}">${esc(c.platformLabel)}${c.contestType ? ` · ${esc(c.contestType)}` : ""}</span>
+                      <span class="contest-countdown">${esc(formatContestCountdown(c.startEpoch, c.endEpoch))}</span>
+                    </div>
+                    <div class="contest-name">${esc(c.name)}</div>
+                    <div class="contest-card-foot">
+                      <div class="contest-meta">
+                        <span><strong>Starts:</strong> ${esc(formatContestStartTime(c.startEpoch))}</span>
+                        <span><strong>Duration:</strong> ${esc(formatContestDuration(c.durationSeconds))}</span>
+                      </div>
+                      <a class="btn btn-outline-brand btn-sm" href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">Open Contest ↗</a>
+                    </div>
+                  </article>
+                `
+                )
+                .join("")}
+            </div>`
+      }
+    </div>
+  `;
+}
+
+function renderContestsView() {
+  const data = state.contestsData;
+  const kpiEl = document.getElementById("contestsKpiGrid");
+  const contentEl = document.getElementById("contestsContent");
+  const statusEl = document.getElementById("contestsPlatformStatus");
+  const noteEl = document.getElementById("contestsUpdatedNote");
+  if (!data || !contentEl) return;
+
+  if (statusEl && data.platformStatus) {
+    const labels = { leetcode: "LeetCode", codechef: "CodeChef", codeforces: "Codeforces" };
+    statusEl.innerHTML = Object.entries(labels)
+      .map(([k, lbl]) => {
+        const st = data.platformStatus[k] || "unknown";
+        const ok = st === "ok";
+        return `<span class="contest-status-chip ${ok ? "is-ok" : "is-err"}" title="${esc(st)}">${esc(lbl)}: ${ok ? "Live" : "Unavailable"}</span>`;
+      })
+      .join("");
+  }
+
+  if (noteEl && data.fetchedAt) {
+    noteEl.textContent = `Live schedules from LeetCode, CodeChef & Codeforces · Synced at ${data.fetchedAt}`;
+  }
+
+  const all = data.contests || [];
+  const filtered = state.contestsPlatform === "ALL" ? all : all.filter((c) => c.platform === state.contestsPlatform);
+  const buckets = bucketizeContests(filtered);
+
+  if (kpiEl) {
+    kpiEl.innerHTML = `
+      <div class="kpi-card">
+        <div class="kpi-label">Today</div>
+        <div class="kpi-value">${buckets.today.length}</div>
+        <div class="kpi-sub">Starting before midnight</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">This Week</div>
+        <div class="kpi-value">${buckets.thisWeek.length}</div>
+        <div class="kpi-sub">Next 7 days after today</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Upcoming Weeks</div>
+        <div class="kpi-value">${buckets.upcomingWeeks.length}</div>
+        <div class="kpi-sub">Beyond 7 days ahead</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Total Listed</div>
+        <div class="kpi-value">${filtered.length}</div>
+        <div class="kpi-sub">${state.contestsPlatform === "ALL" ? "Across LC, CC & CF" : `Filtered: ${state.contestsPlatform}`}</div>
+      </div>
+    `;
+  }
+
+  contentEl.innerHTML = [
+    renderContestBucket(
+      "Today",
+      "Contests starting today (local time)",
+      buckets.today,
+      "No coding contests scheduled for the rest of today."
+    ),
+    renderContestBucket(
+      "This Week",
+      "Contests scheduled over the next 7 days",
+      buckets.thisWeek,
+      "No additional contests scheduled within the next 7 days."
+    ),
+    renderContestBucket(
+      "Upcoming Weeks",
+      "Future contests scheduled beyond 7 days",
+      buckets.upcomingWeeks,
+      "No contests announced beyond 7 days yet."
+    ),
+  ].join("");
 }
 
 /* DOOM-DOOM AI Assistant & On-Demand Report Generator */
