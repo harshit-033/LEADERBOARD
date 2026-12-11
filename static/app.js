@@ -1807,16 +1807,54 @@ function renderContestsView() {
 }
 
 /* DOOM-DOOM AI Assistant & On-Demand Report Generator */
+function normalizeMathTokens(text) {
+  let out = String(text || "");
+  for (let i = 0; i < 3; i++) {
+    out = out.replace(/\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, "($1) / ($2)");
+    out = out.replace(/\\(?:text|textbf|textit|mathrm|mathbf|operatorname)\s*\{([^{}]*)\}/g, "$1");
+  }
+  out = out
+    .replace(/\\left\b|\\right\b/g, "")
+    .replace(/\\(?:times|cdot)\b/g, "×")
+    .replace(/\\div\b/g, "÷")
+    .replace(/\\(?:geq|ge)\b/g, "≥")
+    .replace(/\\(?:leq|le)\b/g, "≤")
+    .replace(/\\neq\b/g, "≠")
+    .replace(/\\approx\b/g, "≈")
+    .replace(/\\(?:rightarrow|longrightarrow|implies|to)\b/g, "→")
+    .replace(/\\(max|min|clamp|log|sqrt)\b/g, "$1")
+    .replace(/([A-Za-z])_\{([A-Za-z0-9]+)\}/g, "$1_$2")
+    .replace(/\\([%&_#{}])/g, "$1")
+    .replace(/\\[,;:!\s]/g, " ")
+    .replace(/\\\(/g, "")
+    .replace(/\\\)/g, "");
+  // Unwrap inline $...$ math expressions (while preserving plain prices like $100)
+  out = out.replace(/\$([^\n$]+?)\$/g, (full, inner) => {
+    const trimmed = inner.trim();
+    if (/^\d+(?:[.,]\d+)?$/.test(trimmed)) return full;
+    if (/[\\=<>+\-×÷≥≤≠≈→_()]/.test(trimmed) || /^(?:max|min|clamp|S_|Total|Contest|Problem)/i.test(trimmed)) {
+      return trimmed;
+    }
+    return full;
+  });
+  return out;
+}
+
 function renderMarkdown(md) {
   const raw = String(md || "");
   const lines = raw.replace(/\r\n/g, "\n").split("\n");
   let html = "";
   let inUl = false;
   let inOl = false;
+  let inCode = false;
+  let codeLines = [];
+  let inDisplayMath = false;
+  let displayMathLines = [];
   let tableRows = [];
 
   const formatInline = (text) => {
-    let safe = esc(text);
+    const normalized = normalizeMathTokens(text);
+    let safe = esc(normalized);
     safe = safe.replace(/&lt;br\s*\/?&gt;/gi, "<br>");
     safe = safe.replace(/`([^`]+)`/g, "<code>$1</code>");
     safe = safe.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
@@ -1849,6 +1887,51 @@ function renderMarkdown(md) {
 
   for (const line of lines) {
     const trimmed = line.trim();
+
+    if (/^```/.test(trimmed)) {
+      flushTable();
+      closeLists();
+      if (inCode) {
+        html += `<pre class="doom-code-block"><code>${esc(codeLines.join("\n"))}</code></pre>`;
+        codeLines = [];
+        inCode = false;
+      } else {
+        inCode = true;
+      }
+      continue;
+    }
+    if (inCode) {
+      codeLines.push(line);
+      continue;
+    }
+
+    // Handle $$...$$ display math blocks (single-line or multi-line)
+    if (inDisplayMath) {
+      if (trimmed.endsWith("$$")) {
+        displayMathLines.push(trimmed.slice(0, -2).trim());
+        const expr = normalizeMathTokens(displayMathLines.filter(Boolean).join(" "));
+        html += `<div class="doom-formula">${esc(expr)}</div>`;
+        displayMathLines = [];
+        inDisplayMath = false;
+      } else {
+        displayMathLines.push(trimmed);
+      }
+      continue;
+    }
+    if (trimmed.startsWith("$$")) {
+      flushTable();
+      closeLists();
+      const rest = trimmed.slice(2).trim();
+      if (rest.endsWith("$$") && rest.length >= 2) {
+        const expr = normalizeMathTokens(rest.slice(0, -2).trim());
+        html += `<div class="doom-formula">${esc(expr)}</div>`;
+      } else {
+        inDisplayMath = true;
+        displayMathLines = rest ? [rest] : [];
+      }
+      continue;
+    }
+
     if (/^\|.*\|$/.test(trimmed)) {
       closeLists();
       tableRows.push(trimmed);
@@ -1863,6 +1946,11 @@ function renderMarkdown(md) {
     if (/^[-*_]{3,}$/.test(trimmed)) {
       closeLists();
       html += "<hr>";
+      continue;
+    }
+    if (trimmed.startsWith("> ")) {
+      closeLists();
+      html += `<blockquote>${formatInline(trimmed.slice(2))}</blockquote>`;
       continue;
     }
     const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
@@ -1889,9 +1977,15 @@ function renderMarkdown(md) {
     closeLists();
     html += `<p>${formatInline(trimmed)}</p>`;
   }
+  if (inCode && codeLines.length) {
+    html += `<pre class="doom-code-block"><code>${esc(codeLines.join("\n"))}</code></pre>`;
+  }
+  if (inDisplayMath && displayMathLines.length) {
+    html += `<div class="doom-formula">${esc(normalizeMathTokens(displayMathLines.join(" ")))}</div>`;
+  }
   flushTable();
   closeLists();
-  return html || `<p>${esc(raw)}</p>`;
+  return html || `<p>${esc(normalizeMathTokens(raw))}</p>`;
 }
 
 function getCurrentDoomContext() {
@@ -2033,6 +2127,22 @@ function buildStandaloneDoomReportHtml({ title, subtitle, renderedBodyHtml }) {
     }
     th { background: #f5f3ee; font-weight: 700; }
     tr:nth-child(even) td { background: #fcfbf9; }
+    .doom-formula {
+      margin: 8px 0;
+      padding: 8px 12px;
+      border-radius: 8px;
+      background: #faf8f5;
+      border: 1px solid #e7e2d8;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12.5px;
+      white-space: pre-wrap;
+    }
+    blockquote {
+      margin: 8px 0;
+      padding: 6px 12px;
+      border-left: 3px solid #15803d;
+      background: #f0fdf4;
+    }
     @media print {
       body { background: #ffffff; padding: 0; }
       .sheet { border: none; border-radius: 0; padding: 0; max-width: none; }

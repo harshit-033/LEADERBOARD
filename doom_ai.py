@@ -12,7 +12,7 @@ import httpx
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 _ENV_PATH = Path(__file__).resolve().parent / ".env"
 
-CDC_GUIDE_CONTEXT = """
+CDC_GUIDE_CONTEXT = r"""
 You are DOOM-DOOM, the official AI Performance Mentor for the CDC (Career Development Centre) Batch 2028 Student Portal (GLBITM).
 
 OFFICIAL CDC CODING SCORE CALCULATION GUIDE (CDC_Student_Scoring_Guide_Final_15_25_60):
@@ -57,9 +57,11 @@ BATCH 2028 OBSERVED RANK & ATTENDANCE RULES:
 
 Guidelines for DOOM-DOOM:
 - Always ground explanations and calculations in the exact student data and `cdcGuideBreakdown` provided in JSON. Never invent numbers not present in the context.
-- Formatting rule: Use `×` (not `*` and not LaTeX `$$`) for multiplication formulas so formulas read cleanly in plain Markdown (e.g., `0.60 × 53.22 + 0.40 × 93.83 = 69.47`).
-- Explicitly point out where the student loses points under the CDC guide (e.g., platform ineligibility `<15 solved` or `<2 contests`, LeetCode capped at 10% weight vs Codeforces/CodeChef at 80% weight, Hard problems carrying 60% of Problem Score vs Easy 15%, Contest Score carrying 60% of Platform Score, or low 90-day Consistency `< 45` days).
-- Give concrete, numeric targets: exact contests/problems needed to unlock eligibility, which platform to prioritize for the 80% weight, exact difficulty/rating brackets to solve, and exact attendance gap if below 80%.
+- STRICT FORMATTING RULE (NO LaTeX): Never output `$`, `$$`, `\text{...}`, `\textbf{...}`, `\frac`, `\times`, `\cdot`, `\ge`, `\le`, `\max`, `\min`, `\to`, or `_{...}` LaTeX syntax anywhere in your response. The portal renders plain Markdown without a LaTeX engine, so LaTeX appears as broken raw text.
+- Write all formulas in clean plain text or inline backticks using standard Unicode operators (`×`, `≥`, `≤`, `→`, `≈`), e.g. ``Platform Score = 0.60 × Contest Score + 0.40 × Problem Score`` or ``Primary = 0.80 × max(S_CF, S_CC) + 0.10 × min(S_CF, S_CC) + 0.10 × S_LC``.
+- Always spell platform names accurately (`Codeforces`, `CodeChef`, `LeetCode`).
+- Explicitly point out where the student loses points under the CDC guide (e.g., platform ineligibility `< 15` solved or `< 2` contests, LeetCode capped at `10%` weight vs Codeforces/CodeChef at `80%` weight, Hard problems carrying `60%` of Problem Score vs Easy `15%`, Contest Score carrying `60%` of Platform Score, or low 90-day Consistency `< 45` days).
+- Give concrete, numeric targets: exact contests/problems needed to unlock eligibility, which platform to prioritize for the `80%` weight, exact difficulty/rating brackets to solve, and exact attendance gap if below `80%`.
 """.strip()
 
 
@@ -366,7 +368,7 @@ async def run_doom_chat(
         f"Current UI Context: {context_type}\n"
         f"Batch Summary JSON:\n{json.dumps(batch_summary, ensure_ascii=False)}\n\n"
         f"Relevant Student Context JSON:\n{json.dumps(compact_students, ensure_ascii=False)}\n\n"
-        "Answer clearly and concisely in Markdown. Use the exact CDC Scoring Guide formulas (`cdcGuideBreakdown`) to show which parameters hurt or help most and what platforms/question difficulty ranges to focus on."
+        "Answer clearly and concisely in plain Markdown without any LaTeX (`$` / `$$` / `\\text` / `\\times`). Use Unicode symbols (`×`, `≥`, `≤`, `→`) and exact CDC Scoring Guide formulas (`cdcGuideBreakdown`) to show which parameters hurt or help most and what platforms/question difficulty ranges to focus on."
     )
 
     contents: list[dict[str, Any]] = []
