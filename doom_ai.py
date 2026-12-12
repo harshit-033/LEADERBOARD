@@ -360,15 +360,31 @@ async def run_doom_chat(
     context_type: str,
     students_context: list[tuple[dict[str, Any], dict[str, Any] | None]],
     batch_summary: dict[str, Any],
+    contests_context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Answer student questions & parameter improvement doubts using DOOM-DOOM."""
+    """Answer student questions, upcoming contest queries & improvement doubts using DOOM-DOOM."""
     compact_students = [_compact_student_payload(s, c) for s, c in students_context]
+    student_section = (
+        f"Relevant Student Context JSON (the user specifically asked about these students):\n{json.dumps(compact_students, ensure_ascii=False)}\n\n"
+        if compact_students
+        else "Relevant Student Context JSON: [] (NONE — the user did NOT ask about any specific student profile. Do NOT bring up or analyze any individual student profile, even if mentioned in earlier chat turns.)\n\n"
+    )
+    contests_section = (
+        f"Live Upcoming Contests JSON:\n{json.dumps(contests_context, ensure_ascii=False)}\n\n"
+        if contests_context
+        else ""
+    )
     system_prompt = (
         f"{CDC_GUIDE_CONTEXT}\n\n"
-        f"Current UI Context: {context_type}\n"
+        f"Current UI Tab: {context_type}\n"
         f"Batch Summary JSON:\n{json.dumps(batch_summary, ensure_ascii=False)}\n\n"
-        f"Relevant Student Context JSON:\n{json.dumps(compact_students, ensure_ascii=False)}\n\n"
-        "Answer clearly and concisely in plain Markdown without any LaTeX (`$` / `$$` / `\\text` / `\\times`). Use Unicode symbols (`×`, `≥`, `≤`, `→`) and exact CDC Scoring Guide formulas (`cdcGuideBreakdown`) to show which parameters hurt or help most and what platforms/question difficulty ranges to focus on."
+        f"{contests_section}"
+        f"{student_section}"
+        "Response & Relevance Rules:\n"
+        "- Directly answer the user's exact question logically first.\n"
+        "- If asked about upcoming contests, list the exact contests from `Live Upcoming Contests JSON` grouped by Today / This Week / Upcoming Weeks with platform, IST start time, duration, and direct link.\n"
+        "- Only analyze a student's personal CDC scorecard or coding stats when `Relevant Student Context JSON` is non-empty AND the question asks about that student.\n"
+        "- Reply in clean plain Markdown without any LaTeX (`$` / `$$` / `\\text` / `\\times`). Use Unicode symbols (`×`, `≥`, `≤`, `→`)."
     )
 
     contents: list[dict[str, Any]] = []

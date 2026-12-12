@@ -1857,6 +1857,10 @@ function renderMarkdown(md) {
     let safe = esc(normalized);
     safe = safe.replace(/&lt;br\s*\/?&gt;/gi, "<br>");
     safe = safe.replace(/`([^`]+)`/g, "<code>$1</code>");
+    safe = safe.replace(
+      /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+      '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
+    );
     safe = safe.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
     // Only match italics when * is not surrounded by whitespace (avoids breaking multiplication a * b)
     safe = safe.replace(/(^|[\s(])\*([^\s*][^*]*?[^\s*])\*(?=[\s).,!?:;]|$)/g, "$1<em>$2</em>");
@@ -2003,9 +2007,16 @@ function getCurrentDoomContext() {
       label: `Comparing ${state.compareQueue.length} student${state.compareQueue.length > 1 ? "s" : ""}`,
     };
   }
+  if (state.tab === "contests") {
+    return {
+      contextType: "contests",
+      rolls: [],
+      label: "Upcoming Contests · LC, CC & CF",
+    };
+  }
   return {
     contextType: state.tab,
-    rolls: state.selectedRoll ? [state.selectedRoll] : [],
+    rolls: [],
     label: "Batch 2028 · CDC AI Mentor",
   };
 }

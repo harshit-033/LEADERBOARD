@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 import json
 import logging
 import os
@@ -820,7 +821,102 @@ _STOPWORDS = {
     "need", "work", "most", "should", "focus", "on", "platform", "platforms", "guide",
     "based", "batch", "info", "information", "all", "his", "her", "their", "my", "can",
     "you", "get", "fetch", "find", "coding", "profile", "profiles", "status", "data",
+    "upcoming", "upcomming", "contest", "contests", "schedule", "schedules", "today",
+    "week", "weeks", "tomorrow", "tonight", "next", "leetcode", "codechef", "codeforces",
+    "starters", "weekly", "biweekly", "div", "round", "weight", "weights", "weightage",
+    "weitage", "points", "point", "list", "rules", "rule", "formula", "attendance",
+    "threshold", "thresholds", "difficulty", "difficulties", "question", "questions",
+    "rating", "ratings", "explain", "calculate", "calculated", "overview", "summary",
 }
+
+_UI_STUDENT_REF_RE = re.compile(
+    r"\b("
+    r"i|me|my|mine|myself|"
+    r"this\s+student|this\s+profile|current\s+view|current\s+student|opened\s+student|"
+    r"these\s+students|above\s+student|selected\s+student|"
+    r"he|him|his|she|her|hers|they|their|them"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def _message_targets_ui_student(query_text: str, context_type: str) -> bool:
+    """Return True only when the user is actually referring to the viewed/compared student(s)."""
+    clean = (query_text or "").strip()
+    if not clean:
+        return False
+    if _UI_STUDENT_REF_RE.search(clean):
+        return True
+    low = clean.lower()
+    if context_type == "profile" and any(
+        phrase in low
+        for phrase in ("weakness", "strength", "roadmap", "action plan", "review profile", "analyse", "analyze")
+    ):
+        return True
+    if context_type == "compare" and any(
+        word in low for word in ("compare", "comparison", "better", "winner", "difference", "vs")
+    ):
+        return True
+    return False
+
+
+def _message_asks_explicit_student(query_text: str) -> bool:
+    """Return True when the user likely names/queries a specific student, roll no., or rank."""
+    q = (query_text or "").strip()
+    if not q:
+        return False
+    if re.search(r"\b\d{6,15}\b", q) or re.search(r"(?:#|rank\s*#?)\s*\d{1,4}\b", q.lower()):
+        return True
+    tokens = [
+        t for t in re.findall(r"[a-z0-9-]+", q.lower())
+        if len(t) >= 3 and t not in _STOPWORDS and not t.isdigit()
+    ]
+    return bool(tokens)
+
+
+def _format_contests_for_doom(raw_contests: dict[str, Any]) -> dict[str, Any]:
+    now_ist = datetime.now(_IST)
+    now_epoch = int(time.time())
+    end_today_epoch = int(
+        now_ist.replace(hour=23, minute=59, second=59, microsecond=999999).timestamp()
+    )
+    end_week_epoch = int(
+        (now_ist + timedelta(days=7)).replace(hour=23, minute=59, second=59, microsecond=999999).timestamp()
+    )
+
+    items = []
+    for c in raw_contests.get("contests") or []:
+        start_ep = int(c.get("startEpoch") or 0)
+        end_ep = int(c.get("endEpoch") or start_ep)
+        if end_ep <= now_epoch:
+            continue
+        if start_ep <= end_today_epoch:
+            bucket = "Today"
+        elif start_ep <= end_week_epoch:
+            bucket = "This Week"
+        else:
+            bucket = "Upcoming Weeks"
+        start_ist = datetime.fromtimestamp(start_ep, tz=_IST).strftime("%a, %d %b %Y %I:%M %p IST")
+        dur_mins = round(int(c.get("durationSeconds") or 0) / 60)
+        dur_str = f"{dur_mins // 60}h {dur_mins % 60:02d}m" if dur_mins >= 60 else f"{dur_mins}m"
+        items.append({
+            "platform": c.get("platformLabel"),
+            "name": c.get("name"),
+            "type": c.get("contestType"),
+            "bucket": bucket,
+            "startTimeIST": start_ist,
+            "duration": dur_str,
+            "url": c.get("url"),
+        })
+
+    return {
+        "currentTimeIST": now_ist.strftime("%a, %d %b %Y %I:%M %p IST"),
+        "platformStatus": raw_contests.get("platformStatus") or {},
+        "totalUpcoming": len(items),
+        "contests": items,
+    }
 
 _BRANCH_ALIASES = {
     "csh": "CSH",
@@ -845,27 +941,34 @@ async def _resolve_doom_context(
     rolls: list[str],
     query_text: str = "",
     history: list[dict[str, str]] | None = None,
+    context_type: str = "leaderboard",
+    include_explicit_rolls: bool = False,
 ) -> tuple[list[tuple[dict[str, Any], dict[str, Any] | None]], dict[str, Any]]:
     records, by_roll, meta = _build_enriched_roster()
 
     target_rolls: list[str] = []
-    for r in rolls:
-        cr = str(r).strip()
-        if cr and cr in by_roll and cr not in target_rolls:
-            target_rolls.append(cr)
+    use_ui_rolls = include_explicit_rolls or _message_targets_ui_student(query_text, context_type)
+    if use_ui_rolls:
+        for r in rolls:
+            cr = str(r).strip()
+            if cr and cr in by_roll and cr not in target_rolls:
+                target_rolls.append(cr)
 
-    combined_text = query_text or ""
-    if history:
-        recent_user = " ".join(t.get("text", "") for t in history[-4:] if t.get("role") == "user")
-        combined_text = f"{combined_text} {recent_user}".strip()
+    explicit_source = ""
+    if query_text:
+        if _message_asks_explicit_student(query_text):
+            explicit_source = query_text
+        elif use_ui_rolls and history and not target_rolls:
+            recent_user = " ".join(t.get("text", "") for t in history[-4:] if t.get("role") == "user")
+            explicit_source = f"{query_text} {recent_user}".strip()
 
-    if combined_text:
-        for m in re.findall(r"\b\d{10,15}\b", combined_text):
+    if explicit_source:
+        for m in re.findall(r"\b\d{10,15}\b", explicit_source):
             if m in by_roll and m not in target_rolls:
                 target_rolls.append(m)
 
         # Match explicit rank references like "#69" or "rank 69"
-        for rk_str in re.findall(r"(?:#|rank\s*#?)\s*(\d{1,4})\b", combined_text.lower()):
+        for rk_str in re.findall(r"(?:#|rank\s*#?)\s*(\d{1,4})\b", explicit_source.lower()):
             rk_num = int(rk_str)
             for r in records:
                 if r["codingRankNum"] == rk_num and r["rollNo"] not in target_rolls:
@@ -873,7 +976,7 @@ async def _resolve_doom_context(
                     break
 
         # Score students by full name, partial/first-name token match, and branch hint
-        q_lower = query_text.lower() if query_text else combined_text.lower()
+        q_lower = explicit_source.lower()
         raw_tokens = re.findall(r"[a-z0-9-]+", q_lower)
         mentioned_branches = {_BRANCH_ALIASES[t] for t in raw_tokens if t in _BRANCH_ALIASES}
         name_tokens = [
@@ -967,7 +1070,17 @@ async def _resolve_doom_context(
 async def doom_chat(request: Request, req: DoomChatRequest) -> dict[str, Any]:
     _enforce_live_rate_limit(request, weight=1)
     history = [{"role": t.role, "text": t.text} for t in req.history]
-    students_ctx, batch_summary = await _resolve_doom_context(req.rolls, req.message, history=history)
+    (students_ctx, batch_summary), contests_raw = await asyncio.gather(
+        _resolve_doom_context(
+            req.rolls,
+            req.message,
+            history=history,
+            context_type=req.contextType,
+            include_explicit_rolls=False,
+        ),
+        get_upcoming_contests(refresh=False),
+    )
+    contests_ctx = _format_contests_for_doom(contests_raw)
     try:
         return await run_doom_chat(
             message=req.message,
@@ -975,6 +1088,7 @@ async def doom_chat(request: Request, req: DoomChatRequest) -> dict[str, Any]:
             context_type=req.contextType,
             students_context=students_ctx,
             batch_summary=batch_summary,
+            contests_context=contests_ctx,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -990,7 +1104,10 @@ async def doom_report(request: Request, req: DoomReportRequest) -> dict[str, Any
     if req.mode == "profile" and len(unique_rolls) != 1:
         raise HTTPException(status_code=400, detail="Select 1 student to generate a profile report.")
 
-    students_ctx, batch_summary = await _resolve_doom_context(unique_rolls)
+    students_ctx, batch_summary = await _resolve_doom_context(
+        unique_rolls,
+        include_explicit_rolls=True,
+    )
     if len(students_ctx) != len(unique_rolls):
         raise HTTPException(status_code=404, detail="One or more selected students were not found.")
 
