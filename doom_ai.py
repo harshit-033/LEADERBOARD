@@ -130,7 +130,8 @@ def compute_cdc_score_breakdown(coding: dict[str, Any] | None) -> dict[str, Any]
     lc_med = int(lc.get("medium") or 0) if lc.get("status") == "ok" else 0
     lc_hard = int(lc.get("hard") or 0) if lc.get("status") == "ok" else 0
     lc_prob = 100.0 * (0.15 * min(lc_easy / 350.0, 1.0) + 0.25 * min(lc_med / 200.0, 1.0) + 0.60 * min(lc_hard / 85.0, 1.0))
-    lc_eff, lc_con = _calc_contest_score(lc.get("contestRating"), lc.get("contestRating"), 1500.0, 2150.0)
+    lc_max_rat = lc.get("maxContestRating") if lc.get("maxContestRating") is not None else lc.get("contestRating")
+    lc_eff, lc_con = _calc_contest_score(lc.get("contestRating"), lc_max_rat, 1500.0, 2150.0)
     lc_raw = 0.60 * lc_con + 0.40 * lc_prob
     s_lc = round(lc_raw, 2) if lc_el["eligible"] else 0.0
 
@@ -155,7 +156,13 @@ def compute_cdc_score_breakdown(coding: dict[str, Any] | None) -> dict[str, Any]
 
     gate = _clamp(primary / 100.0, 0.0, 1.0)
     bonus = 0.05 * confidence + 0.05 * consistency
-    final_est = 0.0 if primary == 0 else _clamp(0.90 * primary + gate * bonus, 0.0, 100.0)
+    final_est = 0.0 if primary == 0 else min(primary, _clamp(0.90 * primary + gate * bonus, 0.0, 100.0))
+    final_rounded = round(final_est, 2)
+
+    cf_dominant = s_cf >= s_cc
+    cf_weight = "0%" if not cf_el["eligible"] else ("80% (Primary)" if cf_dominant else "10%")
+    cc_weight = "0%" if not cc_el["eligible"] else ("80% (Primary)" if not cf_dominant else "10%")
+    lc_weight = "0%" if not lc_el["eligible"] else "10% (Cap)"
 
     return {
         "platforms": {
@@ -165,6 +172,7 @@ def compute_cdc_score_breakdown(coding: dict[str, Any] | None) -> dict[str, Any]
                 "effectiveRating": cf_eff,
                 "contestScore": cf_con,
                 "potentialScoreIfEligible": round(cf_raw, 2),
+                "weightLabel": cf_weight,
                 "S_CF": s_cf,
             },
             "codechef": {
@@ -173,6 +181,7 @@ def compute_cdc_score_breakdown(coding: dict[str, Any] | None) -> dict[str, Any]
                 "effectiveRating": cc_eff,
                 "contestScore": cc_con,
                 "potentialScoreIfEligible": round(cc_raw, 2),
+                "weightLabel": cc_weight,
                 "S_CC": s_cc,
             },
             "leetcode": {
@@ -181,17 +190,20 @@ def compute_cdc_score_breakdown(coding: dict[str, Any] | None) -> dict[str, Any]
                 "effectiveRating": lc_eff,
                 "contestScore": lc_con,
                 "potentialScoreIfEligible": round(lc_raw, 2),
+                "weightLabel": lc_weight,
                 "S_LC": s_lc,
             },
         },
-        "dominant80PercentPlatform": "Codeforces" if s_cf >= s_cc else "CodeChef",
+        "dominant80PercentPlatform": "Codeforces" if cf_dominant else "CodeChef",
         "primaryScore": round(primary, 2),
         "confidence": round(confidence, 2),
         "distinctActiveDays90": len(dates_90),
         "consistency": round(consistency, 2),
         "gate": round(gate, 4),
         "bonus": round(bonus, 2),
-        "estimatedGuideFinalScore": round(final_est, 2),
+        "estimatedGuideFinalScore": final_rounded,
+        "doomCpScoreNum": final_rounded,
+        "doomCpScore": f"{final_rounded:.2f}%",
     }
 
 

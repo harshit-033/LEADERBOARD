@@ -203,6 +203,10 @@ def fetch_leetcode(handle: str) -> dict[str, Any]:
         totalParticipants
         topPercentage
       }
+      userContestRankingHistory(username: $username) {
+        attended
+        rating
+      }
     }
     """
     headers = {
@@ -260,6 +264,14 @@ def fetch_leetcode(handle: str) -> dict[str, Any]:
             pass
 
     contest = data.get("userContestRanking") or {}
+    history = data.get("userContestRankingHistory") or []
+    attended_ratings = [
+        float(h["rating"])
+        for h in history
+        if isinstance(h, dict) and h.get("attended") and h.get("rating") is not None
+    ]
+    cur_contest_rating = round(contest["rating"]) if contest.get("rating") is not None else None
+    max_contest_rating = round(max(attended_ratings)) if attended_ratings else cur_contest_rating
     return {
         "status": "ok",
         "handle": user.get("username") or handle,
@@ -272,7 +284,8 @@ def fetch_leetcode(handle: str) -> dict[str, Any]:
         "activeDates90": active_dates_90,
         "maxStreak": max_streak,
         "profileRanking": (user.get("profile") or {}).get("ranking"),
-        "contestRating": round(contest["rating"]) if contest.get("rating") is not None else None,
+        "contestRating": cur_contest_rating,
+        "maxContestRating": max_contest_rating,
         "contestsAttended": contest.get("attendedContestsCount") or 0,
         "contestGlobalRanking": contest.get("globalRanking"),
         "topPercentage": round(contest["topPercentage"], 2) if contest.get("topPercentage") is not None else None,

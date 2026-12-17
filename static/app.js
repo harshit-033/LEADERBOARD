@@ -13,6 +13,7 @@ const state = {
   selectedRoll: null,
   selectedStudent: null,
   selectedCoding: null,
+  selectedScoreBreakdown: null,
   compareQueue: [], // [{ rollNo, name, branch, codingRank }] max 4
   compareData: null,
   doomHistory: [],
@@ -428,6 +429,7 @@ async function openStudent(rollNo, live = false, refreshCoding = false) {
     const stuResp = await apiJson(`/api/student/${encodeURIComponent(cleanRoll)}?live=${live ? "true" : "false"}`);
     state.selectedStudent = stuResp.student;
     state.selectedCoding = null;
+    state.selectedScoreBreakdown = null;
     renderProfileView();
     if (live) {
       if (stuResp.liveRefreshed) {
@@ -458,6 +460,8 @@ async function loadStudentCoding(rollNo, refresh = false) {
     const data = await apiJson(`/api/student/${encodeURIComponent(rollNo)}/coding?refresh=${refresh ? "true" : "false"}`);
     if (state.selectedRoll === rollNo) {
       state.selectedCoding = data.coding;
+      state.selectedScoreBreakdown = data.scoreBreakdown || null;
+      updateProfileDoomCpSummary(state.selectedScoreBreakdown, state.selectedStudent);
       renderCodingProfilesSection();
       if (refresh) showToast("Coding profiles refreshed live.");
     }
@@ -465,6 +469,7 @@ async function loadStudentCoding(rollNo, refresh = false) {
     if (codingSlot) {
       codingSlot.innerHTML = `<div class="card empty-state"><p>Error loading coding profiles: ${esc(err.message)}</p></div>`;
     }
+    updateProfileDoomCpSummary(null, state.selectedStudent);
   }
 }
 
@@ -591,7 +596,8 @@ function renderProfileView() {
           <div class="kv-item"><div class="kv-label">Assessments AVG</div><div class="kv-val">${esc(s.assessmentsAvg)}</div></div>
           <div class="kv-item"><div class="kv-label">Odd Sem (TT-Att.)</div><div class="kv-val">${esc(s.oddAttendance)}</div></div>
           <div class="kv-item"><div class="kv-label">Even Sem (TT-Att.)</div><div class="kv-val">${esc(s.evenAttendance)}</div></div>
-          <div class="kv-item"><div class="kv-label">CP Score</div><div class="kv-val">${esc(s.cpScore)}</div></div>
+          <div class="kv-item"><div class="kv-label">CP Score (CDC Official)</div><div class="kv-val">${esc(s.cpScore)}</div></div>
+          <div class="kv-item"><div class="kv-label">CP Score (DOOM-DOOM)</div><div class="kv-val" id="profileDoomCpVal"><span class="muted">Calculating...</span></div></div>
           <div class="kv-item"><div class="kv-label">Comm. Score</div><div class="kv-val">${esc(s.commScore)}</div></div>
         </div>
         <div class="assessment-bars">${assessmentBarsHtml}</div>
@@ -631,6 +637,112 @@ function renderDistRows(entries, colorFn) {
   `;
 }
 
+function formatCpDeltaHtml(doomNum, cdcNum) {
+  if (doomNum == null || cdcNum == null) return "";
+  const diff = +(doomNum - cdcNum).toFixed(2);
+  if (Math.abs(diff) < 0.01) {
+    return `<span class="doom-cp-delta is-flat">Matches CDC</span>`;
+  }
+  const sign = diff > 0 ? "+" : "";
+  const cls = diff > 0 ? "is-up" : "is-down";
+  return `<span class="doom-cp-delta ${cls}">${sign}${diff.toFixed(2)}% vs CDC</span>`;
+}
+
+function updateProfileDoomCpSummary(bd, stu) {
+  const el = document.getElementById("profileDoomCpVal");
+  if (!el) return;
+  if (!bd) {
+    el.innerHTML = `<span class="muted">-</span>`;
+    return;
+  }
+  const deltaHtml = formatCpDeltaHtml(bd.doomCpScoreNum, stu?.cpScoreNum);
+  el.innerHTML = `${esc(bd.doomCpScore)} ${deltaHtml}`;
+}
+
+function renderDoomScoreCard(bd, stu) {
+  if (!bd) return "";
+  const plats = [
+    { key: "codeforces", name: "Codeforces", scoreKey: "S_CF", platCls: "is-codeforces" },
+    { key: "codechef", name: "CodeChef", scoreKey: "S_CC", platCls: "is-codechef" },
+    { key: "leetcode", name: "LeetCode", scoreKey: "S_LC", platCls: "is-leetcode" },
+  ];
+  const deltaHtml = formatCpDeltaHtml(bd.doomCpScoreNum, stu?.cpScoreNum);
+
+  return `
+    <div class="card doom-cp-card" id="doomCpBreakdownCard">
+      <div class="doom-cp-head">
+        <div class="doom-cp-title">
+          <div class="doom-avatar"><img class="doom-avatar-img" src="/static/doom_doom_mascot.png" alt="DOOM-DOOM"></div>
+          <div>
+            <h3>CP Score by DOOM-DOOM (Scoring Guide 15 / 25 / 60)</h3>
+            <div class="muted">Live calculation from Codeforces, CodeChef &amp; LeetCode per official CDC formula</div>
+          </div>
+        </div>
+        <div class="doom-cp-badges">
+          <span class="doom-cp-pill">CDC Website: <strong>${esc(stu?.cpScore || "-")}</strong></span>
+          <span class="doom-cp-pill is-doom">DOOM-DOOM: <strong>${esc(bd.doomCpScore)}</strong> ${deltaHtml}</span>
+        </div>
+      </div>
+
+      <div class="doom-cp-plat-grid">
+        ${plats
+          .map((p) => {
+            const info = (bd.platforms && bd.platforms[p.key]) || {};
+            const sVal = info[p.scoreKey] ?? 0;
+            const eligBadge = info.eligible
+              ? `<span class="status-pill status-pro">${esc(info.weightLabel || "Eligible")}</span>`
+              : `<span class="status-pill status-warn">Ineligible (0%)</span>`;
+            const note = info.eligible
+              ? `Contest (60%): ${info.contestScore ?? 0} · Problem (40%): ${info.problemScore ?? 0}`
+              : (info.missing && info.missing.length ? info.missing.join(", ") : `Status: ${info.reason || "unavailable"}`);
+            return `
+              <div class="doom-cp-plat-box">
+                <div class="doom-cp-plat-top">
+                  <span class="contest-plat-badge ${p.platCls}">${esc(p.name)}</span>
+                  ${eligBadge}
+                </div>
+                <div class="doom-cp-plat-score">${esc(p.scoreKey)} = ${sVal}</div>
+                <div class="doom-cp-plat-meta">
+                  <div>Solved: <strong>${info.solved ?? 0}</strong> · Contests: <strong>${info.contests ?? 0}</strong> · Eff. Rating: <strong>${info.effectiveRating ?? "-"}</strong></div>
+                  <div>${esc(note)}</div>
+                </div>
+              </div>
+            `;
+          })
+          .join("")}
+      </div>
+
+      <div class="doom-cp-summary-strip">
+        <div class="doom-cp-step">
+          <div class="doom-cp-step-lbl">Primary Score</div>
+          <div class="doom-cp-step-val">${bd.primaryScore}</div>
+          <div class="doom-cp-step-sub">80% ${esc(bd.dominant80PercentPlatform)} / 10% / 10%</div>
+        </div>
+        <div class="doom-cp-step">
+          <div class="doom-cp-step-lbl">Confidence</div>
+          <div class="doom-cp-step-val">${bd.confidence}</div>
+          <div class="doom-cp-step-sub">Eligible contest platforms</div>
+        </div>
+        <div class="doom-cp-step">
+          <div class="doom-cp-step-lbl">Consistency (90d)</div>
+          <div class="doom-cp-step-val">${bd.consistency}</div>
+          <div class="doom-cp-step-sub">${bd.distinctActiveDays90 ?? 0} / 45 active days</div>
+        </div>
+        <div class="doom-cp-step">
+          <div class="doom-cp-step-lbl">Gate × Bonus</div>
+          <div class="doom-cp-step-val">${bd.gate} × ${bd.bonus}</div>
+          <div class="doom-cp-step-sub">0.05×Conf + 0.05×Cons</div>
+        </div>
+        <div class="doom-cp-step">
+          <div class="doom-cp-step-lbl">DOOM-DOOM CP Score</div>
+          <div class="doom-cp-step-val">${esc(bd.doomCpScore)}</div>
+          <div class="doom-cp-step-sub">0.90×Primary + Gate×Bonus</div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function renderCodingProfilesSection() {
   const slot = document.getElementById("codingProfilesSlot");
   if (!slot) return;
@@ -642,6 +754,7 @@ function renderCodingProfilesSection() {
   const { leetcode: lc, codeforces: cf, codechef: cc, fetchedAt, fromCache } = state.selectedCoding;
 
   slot.innerHTML = `
+    ${renderDoomScoreCard(state.selectedScoreBreakdown, state.selectedStudent)}
     <div class="coding-grid">
       ${renderLeetcodeCard(lc)}
       ${renderCodeforcesCard(cf)}
@@ -868,7 +981,11 @@ function drawCompareMatrix(items) {
         { label: "Assessment 4, 5, 6", val: (it) => it.student.assessment2 },
         { label: "Odd Sem (TT-Att.)", val: (it) => it.student.oddAttendance, num: (it) => it.student.oddAttendanceNum, best: "max" },
         { label: "Even Sem (TT-Att.)", val: (it) => it.student.evenAttendance, num: (it) => it.student.evenAttendanceNum, best: "max" },
-        { label: "CP Score", val: (it) => it.student.cpScore, num: (it) => it.student.cpScoreNum, best: "max" },
+        { label: "CP Score (CDC Official)", val: (it) => it.student.cpScore, num: (it) => it.student.cpScoreNum, best: "max" },
+        { label: "CP Score (DOOM-DOOM Live)", val: (it) => it.scoreBreakdown?.doomCpScore ?? "-", num: (it) => it.scoreBreakdown?.doomCpScoreNum ?? null, best: "max" },
+        { label: "Primary Score (80/10/10)", val: (it) => (it.scoreBreakdown ? `${it.scoreBreakdown.primaryScore}` : "-"), num: (it) => it.scoreBreakdown?.primaryScore ?? null, best: "max" },
+        { label: "Platform Confidence", val: (it) => (it.scoreBreakdown ? `${it.scoreBreakdown.confidence}` : "-"), num: (it) => it.scoreBreakdown?.confidence ?? null, best: "max" },
+        { label: "Consistency (90d)", val: (it) => (it.scoreBreakdown ? `${it.scoreBreakdown.consistency} (${it.scoreBreakdown.distinctActiveDays90}d)` : "-"), num: (it) => it.scoreBreakdown?.consistency ?? null, best: "max" },
         { label: "Comm. Score", val: (it) => it.student.commScore, num: (it) => it.student.commScoreNum, best: "max" },
         { label: "Training Cycle 1 / 2 / 3", val: (it) => `${it.student.cycle1} | ${it.student.cycle2} | ${it.student.cycle3}` },
       ],
@@ -959,7 +1076,8 @@ function drawCompareMatrix(items) {
   // Visual chart blocks
   const visualMetrics = [
     { title: "Assessments AVG", getVal: (it) => it.student.assessmentsAvgNum, fmt: (v) => v.toFixed(1), cls: "medium" },
-    { title: "CP Score (%)", getVal: (it) => it.student.cpScoreNum, fmt: (v) => `${v.toFixed(1)}%`, cls: "div" },
+    { title: "CP Score — CDC Official (%)", getVal: (it) => it.student.cpScoreNum, fmt: (v) => `${v.toFixed(2)}%`, cls: "div" },
+    { title: "CP Score — DOOM-DOOM Live (%)", getVal: (it) => it.scoreBreakdown?.doomCpScoreNum ?? null, fmt: (v) => `${v.toFixed(2)}%`, cls: "easy" },
     { title: "LeetCode Total Solved", getVal: (it) => it.coding.leetcode?.totalSolved ?? null, fmt: (v) => String(v), cls: "easy" },
     {
       title: "Total Active Days (LC + CF + CC)",

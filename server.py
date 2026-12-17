@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from cdc_live import CDCLiveClient, resolve_chromium_executable
 from coding_profiles import get_student_coding_profiles
 from contests import get_upcoming_contests
-from doom_ai import generate_doom_report, run_doom_chat
+from doom_ai import compute_cdc_score_breakdown, generate_doom_report, run_doom_chat
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.getenv("CDC_DATA_DIR") or (BASE_DIR / "data"))
@@ -630,7 +630,12 @@ async def get_student_coding(
             entry = _cdc_store.get(clean_roll)
 
     coding = await get_student_coding_profiles(clean_roll, entry["student"], refresh=refresh)
-    return {"rollNo": clean_roll, "coding": coding}
+    score_breakdown = compute_cdc_score_breakdown(coding)
+    return {
+        "rollNo": clean_roll,
+        "coding": coding,
+        "scoreBreakdown": score_breakdown,
+    }
 
 
 @app.post("/api/compare")
@@ -675,7 +680,11 @@ async def compare_students(request: Request, req: CompareRequest) -> dict[str, A
 
     items = []
     for stu, coding in zip(selected, coding_list):
-        items.append({"student": stu, "coding": coding})
+        items.append({
+            "student": stu,
+            "coding": coding,
+            "scoreBreakdown": compute_cdc_score_breakdown(coding),
+        })
 
     return {"count": len(items), "items": items}
 
